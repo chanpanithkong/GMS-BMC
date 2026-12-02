@@ -5,7 +5,7 @@ import { Plus, FileDown, CheckCircle2, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select, statusTone } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface QuotationRow {
   id: string;
@@ -33,9 +33,10 @@ interface ServiceOpt {
 }
 
 export default function QuotationsPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<QuotationRow[]>([]);
+  const pager = usePagination(rows);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
   const [services, setServices] = useState<ServiceOpt[]>([]);
   const [open, setOpen] = useState(false);
@@ -106,7 +107,7 @@ export default function QuotationsPage() {
         action={
           can("quotations", "create") && (
             <Button variant="secondary" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" /> New Quotation
+              <Plus className="h-4 w-4" /> {tr("New Quotation")}
             </Button>
           )
         }
@@ -115,25 +116,25 @@ export default function QuotationsPage() {
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Quote #</th>
-              <th className="py-3 px-2">Customer / Vehicle</th>
-              <th className="py-3 px-2">Total (USD)</th>
-              <th className="py-3 px-2">Total (KHR)</th>
-              <th className="py-3 px-2">Status</th>
-              <th className="py-3 px-2 text-right">Actions</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Quote #")}</th>
+              <th className="py-3 px-2">{tr("Customer / Vehicle")}</th>
+              <th className="py-3 px-2">{tr("Total (USD)")}</th>
+              <th className="py-3 px-2">{tr("Total (KHR)")}</th>
+              <th className="py-3 px-2">{tr("Status")}</th>
+              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((q) => (
-              <tr key={q.id} className="hover:bg-slate-50">
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((q) => (
+              <tr key={q.id} className="hover:bg-muted/40">
                 <td className="py-3 px-2">
                   <span className="font-mono text-xs font-bold">{q.quotation_no}</span>
                   <Badge tone="slate" className="ml-1.5">Rev {q.revision_no}</Badge>
                 </td>
                 <td className="py-3 px-2">
                   <div className="font-medium">{q.customer_name}</div>
-                  <div className="text-xs text-slate-500">{q.license_plate} · {q.vehicle_label}</div>
+                  <div className="text-xs text-muted-foreground">{q.license_plate} · {q.vehicle_label}</div>
                 </td>
                 <td className="py-3 px-2 font-semibold">{formatUSD(q.grand_total_usd)}</td>
                 <td className="py-3 px-2 font-medium text-emerald-700">{formatKHRDirect(q.grand_total_khr)}</td>
@@ -144,12 +145,12 @@ export default function QuotationsPage() {
                   </Button>
                   {q.status === "SENT" && can("quotations", "update") && (
                     <Button size="sm" variant="secondary" onClick={() => approveQuote(q.id)}>
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                      <CheckCircle2 className="h-3.5 w-3.5" /> {tr("Approve")}
                     </Button>
                   )}
                   {q.status === "APPROVED" && can("work_orders", "create") && (
                     <Button size="sm" variant="primary" onClick={() => convertToWO(q.id)}>
-                      <Wrench className="h-3.5 w-3.5" /> Convert to WO
+                      <Wrench className="h-3.5 w-3.5" /> {tr("Convert to WO")}
                     </Button>
                   )}
                 </td>
@@ -157,6 +158,14 @@ export default function QuotationsPage() {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Create Repair Quotation">

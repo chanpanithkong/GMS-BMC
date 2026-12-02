@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Button, Card, Input, Modal, PageHeader } from "@/components/ui";
+import { Button, Card, Input, Modal, PageHeader, PaginationBar, usePagination } from "@/components/ui";
 
 interface SupplierRow {
   id: string;
@@ -19,8 +19,9 @@ interface SupplierRow {
 }
 
 export default function SuppliersPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<SupplierRow[]>([]);
+  const pager = usePagination(rows);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
   const [form, setForm] = useState({
@@ -63,7 +64,7 @@ export default function SuppliersPage() {
         action={
           can("purchasing", "create") && (
             <Button variant="secondary" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" /> Register Supplier
+              <Plus className="h-4 w-4" /> {tr("Register Supplier")}
             </Button>
           )
         }
@@ -72,19 +73,19 @@ export default function SuppliersPage() {
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Code</th>
-              <th className="py-3 px-2">Company Name</th>
-              <th className="py-3 px-2">Contact Person</th>
-              <th className="py-3 px-2">Phone</th>
-              <th className="py-3 px-2">Terms</th>
-              <th className="py-3 px-2">Open POs</th>
-              <th className="py-3 px-2">Payable Balance</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Code")}</th>
+              <th className="py-3 px-2">{tr("Company Name")}</th>
+              <th className="py-3 px-2">{tr("Contact Person")}</th>
+              <th className="py-3 px-2">{tr("Phone")}</th>
+              <th className="py-3 px-2">{tr("Terms")}</th>
+              <th className="py-3 px-2">{tr("Open POs")}</th>
+              <th className="py-3 px-2">{tr("Payable Balance")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((s) => (
-              <tr key={s.id} className="hover:bg-slate-50">
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((s) => (
+              <tr key={s.id} className="hover:bg-muted/40">
                 <td className="py-3 px-2 font-mono text-xs font-semibold">{s.supplier_code}</td>
                 <td className="py-3 px-2 font-medium">{s.company_name}</td>
                 <td className="py-3 px-2">{s.contact_person || "-"}</td>
@@ -96,6 +97,14 @@ export default function SuppliersPage() {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Register Supplier">

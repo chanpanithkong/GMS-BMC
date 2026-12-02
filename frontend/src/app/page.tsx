@@ -1,32 +1,24 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Users,
-  Car,
   Wrench,
   DollarSign,
   AlertTriangle,
-  Calendar,
   ArrowRight,
   CheckCircle2,
+  FilePlus2,
+  Calendar,
+  HandCoins,
+  Gauge,
+  RefreshCw,
 } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Legend,
-} from "recharts";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHR, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, Section, StatCard } from "@/components/ui";
+import { Donut, TrendChart } from "@/components/charts";
 
 interface DashboardSummary {
   kpis: {
@@ -48,6 +40,7 @@ interface DashboardSummary {
     spare_part_id: string;
     sku: string;
     name_en: string;
+    name_km?: string;
     category: string;
     uom: string;
     stock_on_hand: number;
@@ -65,26 +58,33 @@ interface DashboardSummary {
   role_scoped_restricted: boolean;
 }
 
-const COLORS = ["#2563eb", "#10b981", "#f59e0b"];
+function greetingKey() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
 
 export default function DashboardPage() {
-  const { t, exchangeRate } = useAuth();
+  const { user, lang, tr, ts, exchangeRate } = useAuth();
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [period, setPeriod] = useState("mtd");
 
-  useEffect(() => {
+  const load = useCallback(() => {
     apiFetch<DashboardSummary>(`/dashboard/summary?period=${period}`)
       .then(setData)
       .catch(() => setData(null));
   }, [period]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
   if (!data) {
     return (
       <div className="space-y-4">
-        <PageHeader title={t.nav.dashboard} subtitle="Loading workshop metrics..." />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="h-32 animate-pulse rounded-xl bg-muted" />
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[1, 2, 3, 4].map((i) => (
-            <Card key={i} className="h-28 animate-pulse bg-slate-100" ><div /></Card>
+            <div key={i} className="h-28 animate-pulse rounded-xl bg-muted" />
           ))}
         </div>
       </div>
@@ -92,211 +92,209 @@ export default function DashboardPage() {
   }
 
   const { kpis } = data;
+  const totalMix = data.category_mix.reduce((sum, item) => sum + item.value, 0);
+  const translatedMix = data.category_mix.map((m) => ({ ...m, name: tr(m.name) }));
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t.nav.dashboard}
-        subtitle={`Real-time workshop operations, inventory alerts & USD/KHR financials ($1 = ៛${Math.round(exchangeRate).toLocaleString()})`}
-        action={
-          <div className="flex items-center gap-2">
-            {["today", "7d", "mtd", "ytd"].map((p) => (
-              <Button
-                key={p}
-                size="sm"
-                variant={period === p ? "primary" : "outline"}
-                onClick={() => setPeriod(p)}
-              >
-                {p.toUpperCase()}
+    <>
+      <Card className="relative mb-6 overflow-hidden border-primary/15 bg-gradient-to-br from-primary/[0.07] via-card to-gold/[0.06] p-6">
+        <div aria-hidden className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full bg-primary/10 blur-3xl" />
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-sm text-muted-foreground khmer-safe">{tr(greetingKey())},</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground khmer-safe">
+              {lang === "km" && user?.full_name_km ? user.full_name_km : user?.full_name_en}
+            </h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Badge tone="indigo">{lang === "km" && user?.role_name_km ? user.role_name_km : user?.role_name_en}</Badge>
+              <span className="khmer-safe">
+                · {tr("Phnom Penh HQ")} · FX <b className="font-medium text-foreground tabular-nums">$1 = ៛{Math.round(exchangeRate).toLocaleString()}</b>
+              </span>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-lg border border-border bg-card/80 p-0.5">
+              {["today", "7d", "mtd", "ytd"].map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setPeriod(p)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    period === p ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {p.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <Link href="/work-orders?create=1">
+              <Button variant="outline" className="bg-card/80 khmer-safe">
+                <FilePlus2 className="size-4" /> {tr("New work order")}
               </Button>
-            ))}
-          </div>
-        }
-      />
-
-      {/* Top KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-500">Active Customers / Vehicles</span>
-            <Users className="h-5 w-5 text-blue-600" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{kpis.total_active_customers}</span>
-            <span className="text-sm text-slate-500">/ {kpis.total_registered_vehicles} vehicles</span>
-          </div>
-          <div className="mt-2 flex items-center gap-1 text-xs text-slate-500">
-            <Calendar className="h-3.5 w-3.5" />
-            <span>{kpis.todays_appointments} appointments today</span>
-          </div>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-500">Workshop Status</span>
-            <Wrench className="h-5 w-5 text-amber-600" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{kpis.vehicles_under_repair}</span>
-            <span className="text-sm text-slate-500">under repair</span>
-          </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
-            <span>{kpis.pending_work_orders} pending</span>
-            <span className="text-emerald-700 font-medium">{kpis.completed_work_orders_mtd} done MTD</span>
-          </div>
-        </Card>
-
-        {!data.role_scoped_restricted ? (
-          <Card className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase text-slate-500">MTD Gross Revenue</span>
-              <DollarSign className="h-5 w-5 text-emerald-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{formatUSD(kpis.mtd_revenue_usd)}</div>
-            <div className="mt-1 text-xs font-medium text-emerald-700">
-              {formatKHR(kpis.mtd_revenue_usd, exchangeRate)} · AR: {formatUSD(kpis.outstanding_receivables_usd)}
-            </div>
-          </Card>
-        ) : (
-          <Card className="p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase text-slate-500">My Shop Floor</span>
-              <Car className="h-5 w-5 text-blue-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{kpis.completed_work_orders_mtd} Jobs</div>
-            <div className="mt-1 text-xs text-slate-500">Completed this month</div>
-          </Card>
-        )}
-
-        <Link href="/spare-parts?low_stock=1">
-          <Card className="p-5 transition hover:border-amber-300">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase text-slate-500">Low-Stock Alerts</span>
-              <AlertTriangle className="h-5 w-5 text-rose-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-rose-600">{kpis.low_stock_alert_count}</div>
-            <div className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600">
-              <span>Inspect reorder queue</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </div>
-          </Card>
-        </Link>
-      </div>
-
-      {/* Charts */}
-      {!data.role_scoped_restricted && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Card className="p-5 lg:col-span-2">
-            <h2 className="mb-4 text-sm font-semibold text-slate-900">Revenue vs. Operational Expenses (USD)</h2>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.revenue_chart}>
-                  <XAxis dataKey="month" fontSize={12} />
-                  <YAxis fontSize={12} />
-                  <Tooltip />
-                  <Legend />
-                  <Bar dataKey="revenue" name="Revenue ($)" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="expense" name="Expenses ($)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </Card>
-
-          <Card className="p-5">
-            <h2 className="mb-4 text-sm font-semibold text-slate-900">Service Labor vs. Spare Parts Mix</h2>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={data.category_mix} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label>
-                    {data.category_mix.map((_, idx) => (
-                      <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* Action Feeds */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Low-Stock Reorder Queue</h2>
-            <Link href="/purchasing" className="text-xs font-medium text-blue-600 hover:underline">
-              Open Purchasing →
             </Link>
+            <Link href="/workshop">
+              <Button variant="outline" className="bg-card/80 khmer-safe">
+                <Gauge className="size-4" /> {tr("Bay board")}
+              </Button>
+            </Link>
+            <Link href="/appointments?create=1">
+              <Button variant="outline" className="bg-card/80 khmer-safe">
+                <Calendar className="size-4" /> {tr("Book slot")}
+              </Button>
+            </Link>
+            <Button variant="ghost" onClick={load} aria-label="Refresh">
+              <RefreshCw className="size-4" />
+            </Button>
           </div>
-          {data.low_stock_alerts.length === 0 ? (
-            <div className="flex items-center gap-2 py-6 text-sm text-emerald-700">
-              <CheckCircle2 className="h-4 w-4" /> All spare parts are above minimum reorder thresholds.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2">SKU</th>
-                    <th className="py-2">Part Name</th>
-                    <th className="py-2">Stock</th>
-                    <th className="py-2">Min</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.low_stock_alerts.map((item) => (
-                    <tr key={item.spare_part_id}>
-                      <td className="py-2 font-mono font-medium">{item.sku}</td>
-                      <td className="py-2">{item.name_en}</td>
-                      <td className="py-2 font-semibold text-rose-600">
-                        {item.stock_on_hand} {item.uom}
-                      </td>
-                      <td className="py-2 text-slate-500">{item.min_stock_level}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+        </div>
+      </Card>
+
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label={tr("Active customers & fleet")}
+          value={kpis.total_active_customers}
+          subvalue={`${kpis.total_registered_vehicles} ${tr("Vehicles")}`}
+          accent="emerald"
+          icon={<Users className="size-4" />}
+          footer={`${kpis.todays_appointments} ${lang === "km" ? "ការណាត់ជួបថ្ងៃនេះ" : "appointments today"}`}
+        />
+        <StatCard
+          label={tr("Vehicles under repair")}
+          value={kpis.vehicles_under_repair}
+          subvalue={`${kpis.pending_work_orders} ${lang === "km" ? "រង់ចាំអនុម័ត" : "pending approval"}`}
+          accent="gold"
+          icon={<Wrench className="size-4" />}
+          footer={`${kpis.completed_work_orders_mtd} ${lang === "km" ? "បានបញ្ចប់ប្រចាំខែ" : "completed MTD"}`}
+        />
+        {!data.role_scoped_restricted ? (
+          <StatCard
+            label={tr("MTD gross revenue")}
+            value={formatUSD(kpis.mtd_revenue_usd)}
+            subvalue={formatKHR(kpis.mtd_revenue_usd, exchangeRate)}
+            accent="info"
+            icon={<DollarSign className="size-4" />}
+            footer={`${lang === "km" ? "បំណុលត្រូវទទួល" : "Outstanding AR"}: ${formatUSD(kpis.outstanding_receivables_usd)}`}
+          />
+        ) : (
+          <StatCard
+            label={tr("Completed jobs (MTD)")}
+            value={kpis.completed_work_orders_mtd}
+            subvalue={lang === "km" ? "លទ្ធផលរោងជាង" : "Shop-floor output"}
+            accent="info"
+            icon={<Wrench className="size-4" />}
+          />
+        )}
+        <Link href="/spare-parts?low_stock=1" className="block">
+          <StatCard
+            label={tr("Low-stock alerts")}
+            value={kpis.low_stock_alert_count}
+            subvalue={tr("At or below min stock level")}
+            accent={kpis.low_stock_alert_count > 0 ? "danger" : "success"}
+            icon={<AlertTriangle className="size-4" />}
+            footer={tr("Open reorder queue →")}
+          />
+        </Link>
+      </section>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+        {!data.role_scoped_restricted && (
+          <Section
+            title={tr("Revenue vs. operating expenses")}
+            description={tr("12-month workshop trajectory · USD")}
+            className="xl:col-span-2"
+            actions={
+              <Link href="/reports" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline khmer-safe">
+                {tr("Full P&L report")} <ArrowRight className="size-3.5" />
+              </Link>
+            }
+          >
+            <TrendChart
+              data={data.revenue_chart}
+              series={[
+                { key: "revenue", label: tr("Revenue") },
+                { key: "expense", label: tr("Expenses") },
+              ]}
+            />
+          </Section>
+        )}
 
         {!data.role_scoped_restricted && (
-          <Card className="p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">Recent Payment Receipts</h2>
-              <Link href="/payments" className="text-xs font-medium text-blue-600 hover:underline">
-                View All →
-              </Link>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2">Receipt #</th>
-                    <th className="py-2">Method</th>
-                    <th className="py-2">USD Equiv</th>
-                    <th className="py-2">Date</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.recent_transactions.map((tx) => (
-                    <tr key={tx.id}>
-                      <td className="py-2 font-mono font-medium">{tx.ref_no}</td>
-                      <td className="py-2">
-                        <Badge tone="blue">{tx.method}</Badge>
-                      </td>
-                      <td className="py-2 font-semibold">{formatUSD(tx.amount_usd)}</td>
-                      <td className="py-2 text-slate-500">{new Date(tx.paid_at).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+          <Section title={tr("Service vs. parts mix")} description={tr("Revenue share across invoiced lines")}>
+            <Donut data={translatedMix} centre={formatUSD(totalMix)} sub={tr("billed")} />
+          </Section>
         )}
       </div>
-    </div>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <Section
+          title={tr("Low-stock reorder queue")}
+          description={tr("Spare parts at or below minimum warehouse threshold")}
+          flush
+          actions={
+            <Link href="/purchasing" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline khmer-safe">
+              {tr("Create PO")} <ArrowRight className="size-3.5" />
+            </Link>
+          }
+        >
+          {data.low_stock_alerts.length === 0 ? (
+            <div className="flex items-center gap-2 px-5 py-8 text-sm text-success khmer-safe">
+              <CheckCircle2 className="size-4" /> {tr("All spare parts are above minimum reorder thresholds.")}
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {data.low_stock_alerts.map((item) => (
+                <li key={item.spare_part_id} className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-muted/40">
+                  <Badge tone="rose">{item.sku}</Badge>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-foreground khmer-safe">
+                      {lang === "km" && item.name_km ? item.name_km : item.name_en}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">{item.category}</span>
+                  </span>
+                  <span className="text-right tabular-nums">
+                    <span className="block font-semibold text-danger">
+                      {item.stock_on_hand} {item.uom}
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">Min: {item.min_stock_level}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        {!data.role_scoped_restricted && (
+          <Section
+            title={tr("Recent transactions")}
+            description={tr("Latest USD, KHR & KHQR payment receipts")}
+            flush
+            actions={
+              <Link href="/payments" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline khmer-safe">
+                {tr("All payments")} <ArrowRight className="size-3.5" />
+              </Link>
+            }
+          >
+            <ul className="divide-y divide-border">
+              {data.recent_transactions.slice(0, 6).map((tx) => (
+                <li key={tx.id} className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-muted/40">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-primary">
+                    <HandCoins className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-foreground font-mono text-xs">{tx.ref_no}</span>
+                    <span className="block text-xs text-muted-foreground khmer-safe">
+                      {ts(tx.method)} · {new Date(tx.paid_at).toLocaleDateString()}
+                    </span>
+                  </span>
+                  <Badge tone="blue">{tx.currency}</Badge>
+                  <span className="w-24 text-right font-semibold tabular-nums text-foreground">
+                    {formatUSD(tx.amount_usd)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+      </div>
+    </>
   );
 }

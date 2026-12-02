@@ -51,11 +51,20 @@ async def get_dashboard_summary(
     ).scalar() or 0
 
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if period == "today":
+        period_start = today_start
+    elif period == "7d":
+        period_start = today_start - timedelta(days=6)
+    elif period == "ytd":
+        period_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else:
+        period_start = month_start
+
     completed_wo_mtd = (
         await db.execute(
             select(func.count(WorkOrder.id)).where(
                 WorkOrder.status.in_(["COMPLETED", "QUALITY_INSPECTION", "READY_FOR_PICKUP", "DELIVERED"]),
-                WorkOrder.created_at >= month_start,
+                WorkOrder.created_at >= period_start,
             )
         )
     ).scalar() or 0
@@ -74,7 +83,7 @@ async def get_dashboard_summary(
         rev_res = await db.execute(
             select(func.coalesce(func.sum(Invoice.grand_total_usd), 0)).where(
                 Invoice.status != "CANCELLED",
-                Invoice.created_at >= month_start,
+                Invoice.created_at >= period_start,
             )
         )
         mtd_revenue_usd = Decimal(str(rev_res.scalar() or 0))
@@ -135,8 +144,11 @@ async def get_dashboard_summary(
         invs = (await db.execute(select(Invoice).where(Invoice.status != "CANCELLED"))).scalars().all()
         exps = (await db.execute(select(Expense))).scalars().all()
         month_buckets: dict[str, dict[str, float]] = {}
-        for i in range(5, -1, -1):
-            m_dt = (now.replace(day=1) - timedelta(days=i * 28)).strftime("%Y-%m")
+        cur_ym = now.year * 12 + (now.month - 1)
+        for i in range(11, -1, -1):
+            ym = cur_ym - i
+            yr, mo = divmod(ym, 12)
+            m_dt = f"{yr:04d}-{mo + 1:02d}"
             month_buckets[m_dt] = {"month": m_dt, "revenue": 0.0, "expense": 0.0}
         for inv in invs:
             mk = inv.created_at.strftime("%Y-%m")

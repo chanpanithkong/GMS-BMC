@@ -4,7 +4,7 @@ COPY package.json pnpm-lock.yaml* package-lock.json* ./
 RUN npm install -g pnpm && pnpm install
 COPY . .
 RUN mkdir -p /app/public
-ARG NEXT_PUBLIC_API_URL=http://localhost/api/v1
+ARG NEXT_PUBLIC_API_URL=/api/v1
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ENV NEXT_STANDALONE=true
 RUN pnpm build

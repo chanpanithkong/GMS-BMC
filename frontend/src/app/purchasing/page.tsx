@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, PackagePlus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select, statusTone } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface PORow {
   id: string;
@@ -36,10 +36,12 @@ interface PartOpt {
 }
 
 export default function PurchasingPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [tab, setTab] = useState<"po" | "grn">("po");
   const [pos, setPos] = useState<PORow[]>([]);
   const [grns, setGrns] = useState<GRNRow[]>([]);
+  const poPager = usePagination(pos);
+  const grnPager = usePagination(grns);
   const [suppliers, setSuppliers] = useState<SupplierOpt[]>([]);
   const [parts, setParts] = useState<PartOpt[]>([]);
   const [poOpen, setPoOpen] = useState(false);
@@ -104,7 +106,7 @@ export default function PurchasingPage() {
         action={
           can("purchasing", "create") && (
             <Button variant="secondary" onClick={() => setPoOpen(true)}>
-              <Plus className="h-4 w-4" /> New Purchase Order
+              <Plus className="h-4 w-4" /> {tr("New Purchase Order")}
             </Button>
           )
         }
@@ -123,18 +125,18 @@ export default function PurchasingPage() {
         {tab === "po" ? (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">PO #</th>
-                <th className="py-3 px-2">Supplier</th>
-                <th className="py-3 px-2">Order Date</th>
-                <th className="py-3 px-2">Total ($)</th>
-                <th className="py-3 px-2">Status</th>
-                <th className="py-3 px-2 text-right">Actions</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("PO #")}</th>
+                <th className="py-3 px-2">{tr("Supplier")}</th>
+                <th className="py-3 px-2">{tr("Order Date")}</th>
+                <th className="py-3 px-2">{tr("Total ($)")}</th>
+                <th className="py-3 px-2">{tr("Status")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {pos.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50">
+            <tbody className="divide-y divide-border">
+              {poPager.pagedItems.map((p) => (
+                <tr key={p.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2 font-mono text-xs font-bold">{p.po_number}</td>
                   <td className="py-3 px-2">{p.supplier_name}</td>
                   <td className="py-3 px-2 text-xs">{p.order_date}</td>
@@ -143,7 +145,7 @@ export default function PurchasingPage() {
                   <td className="py-3 px-2 text-right">
                     {["APPROVED", "PARTIAL_RECEIVED"].includes(p.status) && can("purchasing", "create") && (
                       <Button size="sm" variant="secondary" onClick={() => setGrnTarget(p)}>
-                        <PackagePlus className="h-3.5 w-3.5" /> Receive GRN
+                        <PackagePlus className="h-3.5 w-3.5" /> {tr("Receive GRN")}
                       </Button>
                     )}
                   </td>
@@ -154,15 +156,15 @@ export default function PurchasingPage() {
         ) : (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">GRN #</th>
-                <th className="py-3 px-2">Supplier Invoice #</th>
-                <th className="py-3 px-2">Received Date</th>
-                <th className="py-3 px-2">Total Value ($)</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("GRN #")}</th>
+                <th className="py-3 px-2">{tr("Supplier Invoice #")}</th>
+                <th className="py-3 px-2">{tr("Received Date")}</th>
+                <th className="py-3 px-2">{tr("Total Value ($)")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {grns.map((g) => (
+            <tbody className="divide-y divide-border">
+              {grnPager.pagedItems.map((g) => (
                 <tr key={g.id}>
                   <td className="py-3 px-2 font-mono text-xs font-bold">{g.grn_number}</td>
                   <td className="py-3 px-2 font-mono text-xs">{g.supplier_inv_no || "-"}</td>
@@ -172,6 +174,25 @@ export default function PurchasingPage() {
               ))}
             </tbody>
           </table>
+        )}
+        {tab === "po" ? (
+          <PaginationBar
+            page={poPager.page}
+            totalPages={poPager.totalPages}
+            totalItems={poPager.totalItems}
+            pageSize={poPager.pageSize}
+            onPageChange={poPager.setPage}
+            onPageSizeChange={poPager.setPageSize}
+          />
+        ) : (
+          <PaginationBar
+            page={grnPager.page}
+            totalPages={grnPager.totalPages}
+            totalItems={grnPager.totalItems}
+            pageSize={grnPager.pageSize}
+            onPageChange={grnPager.setPage}
+            onPageSizeChange={grnPager.setPageSize}
+          />
         )}
       </Card>
 
@@ -205,7 +226,7 @@ export default function PurchasingPage() {
 
       <Modal open={Boolean(grnTarget)} onClose={() => setGrnTarget(null)} title={`Post GRN Intake — ${grnTarget?.po_number}`}>
         <form onSubmit={handleReceiveGRN} className="space-y-3">
-          <div className="rounded-lg bg-slate-50 p-3 text-xs">
+          <div className="rounded-lg bg-muted/40 p-3 text-xs">
             Receiving all remaining items will atomically increment warehouse stock and recalculate Weighted Average Cost (BR-016).
           </div>
           <Input placeholder="Supplier Delivery Note / Invoice #" value={supInvNo} onChange={(e) => setSupInvNo(e.target.value)} required />

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface ServiceRow {
   id: string;
@@ -31,8 +31,9 @@ const CATEGORIES = [
 ];
 
 export default function ServicesPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<ServiceRow[]>([]);
+  const pager = usePagination(rows);
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [open, setOpen] = useState(false);
@@ -78,7 +79,7 @@ export default function ServicesPage() {
         action={
           can("services", "create") && (
             <Button variant="secondary" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" /> Add Service Operation
+              <Plus className="h-4 w-4" /> {tr("Add Service Operation")}
             </Button>
           )
         }
@@ -87,33 +88,33 @@ export default function ServicesPage() {
       <Card className="p-4">
         <div className="mb-4 flex flex-wrap gap-3">
           <div className="relative flex-1 min-w-[220px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input className="pl-9" placeholder="Search service code or name..." value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder={tr("Search service code or name...")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <Select className="w-56" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All Categories</option>
+            <option value="">{tr("All Categories")}</option>
             {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
         </div>
 
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Code</th>
-              <th className="py-3 px-2">Service Name (EN / KM)</th>
-              <th className="py-3 px-2">Category</th>
-              <th className="py-3 px-2">Est. Hours</th>
-              <th className="py-3 px-2">Flat Rate ($)</th>
-              <th className="py-3 px-2">BOM Parts</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Code")}</th>
+              <th className="py-3 px-2">{tr("Service Name (EN / KM)")}</th>
+              <th className="py-3 px-2">{tr("Category")}</th>
+              <th className="py-3 px-2">{tr("Est. Hours")}</th>
+              <th className="py-3 px-2">{tr("Flat Rate ($)")}</th>
+              <th className="py-3 px-2">{tr("BOM Parts")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((s) => (
-              <tr key={s.id} className="hover:bg-slate-50">
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((s) => (
+              <tr key={s.id} className="hover:bg-muted/40">
                 <td className="py-3 px-2 font-mono text-xs font-semibold">{s.service_code}</td>
                 <td className="py-3 px-2">
                   <div className="font-medium">{s.name_en}</div>
-                  {s.name_km && <div className="text-xs text-slate-500 khmer-safe">{s.name_km}</div>}
+                  {s.name_km && <div className="text-xs text-muted-foreground khmer-safe">{s.name_km}</div>}
                 </td>
                 <td className="py-3 px-2"><Badge tone="slate">{s.category}</Badge></td>
                 <td className="py-3 px-2">{s.estimated_hours} hrs</td>
@@ -123,35 +124,43 @@ export default function ServicesPage() {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Create Service Catalog Item">
         <form onSubmit={handleCreate} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Service Code*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Code*</label>
               <Input value={form.service_code} onChange={(e) => setForm({ ...form, service_code: e.target.value })} placeholder="SRV-ENG-01" required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Category</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
               <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                 {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </Select>
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Service Title (EN)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Title (EN)*</label>
               <Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} required />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Service Title (Khmer)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Title (Khmer)</label>
               <Input value={form.name_km} onChange={(e) => setForm({ ...form, name_km: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Estimated Labor Hours*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Estimated Labor Hours*</label>
               <Input type="number" step="0.25" value={form.estimated_hours} onChange={(e) => setForm({ ...form, estimated_hours: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Standard Price (USD)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Standard Price (USD)*</label>
               <Input type="number" step="0.01" value={form.standard_price_usd} onChange={(e) => setForm({ ...form, standard_price_usd: e.target.value })} required />
             </div>
           </div>

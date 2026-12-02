@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface ExpenseRow {
   id: string;
@@ -19,8 +19,9 @@ interface ExpenseRow {
 }
 
 export default function ExpensesPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<ExpenseRow[]>([]);
+  const pager = usePagination(rows);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
     category: "UTILITIES",
@@ -56,7 +57,7 @@ export default function ExpensesPage() {
         action={
           can("expenses", "create") && (
             <Button variant="secondary" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" /> Record Expense
+              <Plus className="h-4 w-4" /> {tr("Record Expense")}
             </Button>
           )
         }
@@ -65,32 +66,40 @@ export default function ExpensesPage() {
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Expense #</th>
-              <th className="py-3 px-2">Date</th>
-              <th className="py-3 px-2">Category</th>
-              <th className="py-3 px-2">Payee</th>
-              <th className="py-3 px-2">Description</th>
-              <th className="py-3 px-2">Amount (USD)</th>
-              <th className="py-3 px-2">Amount (KHR)</th>
-              <th className="py-3 px-2">Method</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Expense #")}</th>
+              <th className="py-3 px-2">{tr("Date")}</th>
+              <th className="py-3 px-2">{tr("Category")}</th>
+              <th className="py-3 px-2">{tr("Payee")}</th>
+              <th className="py-3 px-2">{tr("Description")}</th>
+              <th className="py-3 px-2">{tr("Amount (USD)")}</th>
+              <th className="py-3 px-2">{tr("Amount (KHR)")}</th>
+              <th className="py-3 px-2">{tr("Method")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((e) => (
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((e) => (
               <tr key={e.id}>
                 <td className="py-3 px-2 font-mono text-xs font-bold">{e.expense_no}</td>
                 <td className="py-3 px-2 text-xs">{e.expense_date}</td>
                 <td className="py-3 px-2"><Badge tone="amber">{e.category}</Badge></td>
                 <td className="py-3 px-2 font-medium">{e.payee_vendor}</td>
-                <td className="py-3 px-2 text-slate-600">{e.description}</td>
+                <td className="py-3 px-2 text-muted-foreground">{e.description}</td>
                 <td className="py-3 px-2 font-semibold">{formatUSD(e.amount_usd)}</td>
-                <td className="py-3 px-2 text-slate-600">{formatKHRDirect(e.amount_khr)}</td>
+                <td className="py-3 px-2 text-muted-foreground">{formatKHRDirect(e.amount_khr)}</td>
                 <td className="py-3 px-2"><Badge tone="slate">{e.payment_method}</Badge></td>
               </tr>
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Record Operational Expense">

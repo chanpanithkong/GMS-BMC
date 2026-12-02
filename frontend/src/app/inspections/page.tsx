@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, FileDown, CheckCircle2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface InspectionRow {
   id: string;
@@ -39,8 +39,9 @@ const CHECKPOINTS = [
 ];
 
 export default function InspectionsPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<InspectionRow[]>([]);
+  const pager = usePagination(rows);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [err, setErr] = useState("");
@@ -98,7 +99,7 @@ export default function InspectionsPage() {
         action={
           can("inspections", "create") && (
             <Button variant="secondary" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" /> New Check-In MPVI
+              <Plus className="h-4 w-4" /> {tr("New Check-In MPVI")}
             </Button>
           )
         }
@@ -107,23 +108,23 @@ export default function InspectionsPage() {
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Inspection #</th>
-              <th className="py-3 px-2">Vehicle</th>
-              <th className="py-3 px-2">Customer</th>
-              <th className="py-3 px-2">Odometer / Fuel</th>
-              <th className="py-3 px-2">MPVI Summary</th>
-              <th className="py-3 px-2">Sign-Off</th>
-              <th className="py-3 px-2 text-right">PDF</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Inspection #")}</th>
+              <th className="py-3 px-2">{tr("Vehicle")}</th>
+              <th className="py-3 px-2">{tr("Customer")}</th>
+              <th className="py-3 px-2">{tr("Odometer / Fuel")}</th>
+              <th className="py-3 px-2">{tr("MPVI Summary")}</th>
+              <th className="py-3 px-2">{tr("Sign-Off")}</th>
+              <th className="py-3 px-2 text-right">{tr("PDF")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((ins) => (
-              <tr key={ins.id} className="hover:bg-slate-50">
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((ins) => (
+              <tr key={ins.id} className="hover:bg-muted/40">
                 <td className="py-3 px-2 font-mono text-xs font-semibold">{ins.inspection_no}</td>
                 <td className="py-3 px-2">
                   <span className="font-mono font-bold text-blue-700">{ins.license_plate}</span>
-                  <div className="text-xs text-slate-500">{ins.vehicle_label}</div>
+                  <div className="text-xs text-muted-foreground">{ins.vehicle_label}</div>
                 </td>
                 <td className="py-3 px-2">{ins.customer_name}</td>
                 <td className="py-3 px-2 text-xs">
@@ -150,13 +151,21 @@ export default function InspectionsPage() {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Multi-Point Vehicle Check-In Inspection" maxWidth="max-w-3xl">
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Vehicle*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
               <Select
                 value={form.vehicle_id}
                 onChange={(e) => {
@@ -178,15 +187,15 @@ export default function InspectionsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Current Odometer (km)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Current Odometer (km)*</label>
               <Input type="number" value={form.odometer_km} onChange={(e) => setForm({ ...form, odometer_km: e.target.value })} required />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {CHECKPOINTS.map((cp) => (
-              <div key={cp} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2">
-                <span className="text-xs font-semibold capitalize text-slate-700">{cp.replaceAll("_", " ")}</span>
+              <div key={cp} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                <span className="text-xs font-semibold capitalize text-foreground">{cp.replaceAll("_", " ")}</span>
                 <div className="flex gap-1">
                   {["PASS", "ATTENTION", "FAIL"].map((grade) => (
                     <button
@@ -200,7 +209,7 @@ export default function InspectionsPage() {
                             : grade === "ATTENTION"
                             ? "bg-amber-500 text-white"
                             : "bg-rose-600 text-white"
-                          : "bg-slate-100 text-slate-600"
+                          : "bg-slate-100 text-muted-foreground"
                       }`}
                     >
                       {grade}
@@ -213,7 +222,7 @@ export default function InspectionsPage() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Fuel Level</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Fuel Level</label>
               <Select value={form.fuel_level} onChange={(e) => setForm({ ...form, fuel_level: e.target.value })}>
                 <option value="EMPTY">Empty (E)</option>
                 <option value="QUARTER">1/4</option>
@@ -223,7 +232,7 @@ export default function InspectionsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Scratches / Damage Notes</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Scratches / Damage Notes</label>
               <Input value={form.damage_notes} onChange={(e) => setForm({ ...form, damage_notes: e.target.value })} placeholder="Minor scratch on rear bumper" />
             </div>
           </div>

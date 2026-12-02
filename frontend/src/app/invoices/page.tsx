@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { FileDown, CreditCard, Ban } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select, statusTone } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface InvoiceRow {
   id: string;
@@ -20,8 +20,9 @@ interface InvoiceRow {
 }
 
 export default function InvoicesPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<InvoiceRow[]>([]);
+  const pager = usePagination(rows);
   const [payTarget, setPayTarget] = useState<InvoiceRow | null>(null);
   const [payForm, setPayForm] = useState({ method: "CASH_USD", currency: "USD", amount_native: "" });
   const [err, setErr] = useState("");
@@ -80,25 +81,25 @@ export default function InvoicesPage() {
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-              <th className="py-3 px-2">Invoice #</th>
-              <th className="py-3 px-2">Customer</th>
-              <th className="py-3 px-2">Total (USD)</th>
-              <th className="py-3 px-2">Total (KHR)</th>
-              <th className="py-3 px-2">Paid</th>
-              <th className="py-3 px-2">Balance Due</th>
-              <th className="py-3 px-2">Status</th>
-              <th className="py-3 px-2 text-right">Actions</th>
+            <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+              <th className="py-3 px-2">{tr("Invoice #")}</th>
+              <th className="py-3 px-2">{tr("Customer")}</th>
+              <th className="py-3 px-2">{tr("Total (USD)")}</th>
+              <th className="py-3 px-2">{tr("Total (KHR)")}</th>
+              <th className="py-3 px-2">{tr("Paid")}</th>
+              <th className="py-3 px-2">{tr("Balance Due")}</th>
+              <th className="py-3 px-2">{tr("Status")}</th>
+              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((inv) => (
-              <tr key={inv.id} className="hover:bg-slate-50">
+          <tbody className="divide-y divide-border">
+            {pager.pagedItems.map((inv) => (
+              <tr key={inv.id} className="hover:bg-muted/40">
                 <td className="py-3 px-2 font-mono text-xs font-bold">{inv.invoice_number}</td>
                 <td className="py-3 px-2 font-medium">{inv.customer_name}</td>
                 <td className="py-3 px-2 font-semibold">{formatUSD(inv.grand_total_usd)}</td>
                 <td className="py-3 px-2 text-emerald-700 font-medium">{formatKHRDirect(inv.grand_total_khr)}</td>
-                <td className="py-3 px-2 text-slate-600">{formatUSD(inv.paid_amount_usd)}</td>
+                <td className="py-3 px-2 text-muted-foreground">{formatUSD(inv.paid_amount_usd)}</td>
                 <td className="py-3 px-2 font-bold text-rose-600">{formatUSD(inv.balance_due_usd)}</td>
                 <td className="py-3 px-2"><Badge tone={statusTone(inv.status)}>{inv.status}</Badge></td>
                 <td className="py-3 px-2 text-right space-x-1">
@@ -110,7 +111,7 @@ export default function InvoicesPage() {
                   </Button>
                   {["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && can("payments", "create") && (
                     <Button size="sm" variant="secondary" onClick={() => openPayModal(inv)}>
-                      <CreditCard className="h-3.5 w-3.5" /> Pay
+                      <CreditCard className="h-3.5 w-3.5" /> {tr("Pay")}
                     </Button>
                   )}
                   {inv.status !== "CANCELLED" && can("invoices", "cancel") && (
@@ -123,18 +124,26 @@ export default function InvoicesPage() {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={Boolean(payTarget)} onClose={() => setPayTarget(null)} title={`Collect Payment — ${payTarget?.invoice_number}`}>
         {payTarget && (
           <form onSubmit={handlePay} className="space-y-3">
-            <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
+            <div className="rounded-lg bg-muted/40 p-3 text-xs space-y-1">
               <div><strong>Balance Due:</strong> {formatUSD(payTarget.balance_due_usd)}</div>
               <div><strong>KHR Equiv (Locked @ {payTarget.exchange_rate_khr}):</strong> {formatKHRDirect(payTarget.balance_due_usd * payTarget.exchange_rate_khr)}</div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Payment Method</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Payment Method</label>
                 <Select
                   value={payForm.method}
                   onChange={(e) => {
@@ -152,7 +161,7 @@ export default function InvoicesPage() {
                 </Select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Currency</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Currency</label>
                 <Select value={payForm.currency} onChange={(e) => setPayForm({ ...payForm, currency: e.target.value })}>
                   <option value="USD">USD ($)</option>
                   <option value="KHR">KHR (៛)</option>
@@ -160,7 +169,7 @@ export default function InvoicesPage() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Amount ({payForm.currency})*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Amount ({payForm.currency})*</label>
               <Input type="number" step="0.01" value={payForm.amount_native} onChange={(e) => setPayForm({ ...payForm, amount_native: e.target.value })} required />
             </div>
             {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}

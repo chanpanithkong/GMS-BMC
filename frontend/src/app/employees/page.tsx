@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { LogIn, LogOut } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, PageHeader, PaginationBar, usePagination } from "@/components/ui";
 
 interface EmployeeRow {
   id: string;
@@ -30,10 +30,12 @@ interface AttendanceRow {
 }
 
 export default function EmployeesPage() {
-  const { t } = useAuth();
+  const { t, tr } = useAuth();
   const [tab, setTab] = useState<"staff" | "attendance" | "productivity">("staff");
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
+  const empPager = usePagination(employees);
+  const attPager = usePagination(attendance);
 
   const load = useCallback(async () => {
     const [emps, att] = await Promise.all([
@@ -65,26 +67,26 @@ export default function EmployeesPage() {
         action={
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" onClick={() => markAttendance("CHECK_IN")}>
-              <LogIn className="h-3.5 w-3.5" /> Check-In Today
+              <LogIn className="h-3.5 w-3.5" /> {tr("Check-In Today")}
             </Button>
             <Button size="sm" variant="outline" onClick={() => markAttendance("CHECK_OUT")}>
-              <LogOut className="h-3.5 w-3.5" /> Check-Out
+              <LogOut className="h-3.5 w-3.5" /> {tr("Check-Out")}
             </Button>
           </div>
         }
       />
 
       <div className="flex gap-2">
-        <Button size="sm" variant={tab === "staff" ? "primary" : "outline"} onClick={() => setTab("staff")}>Staff Directory</Button>
-        <Button size="sm" variant={tab === "attendance" ? "primary" : "outline"} onClick={() => setTab("attendance")}>Daily Attendance</Button>
-        <Button size="sm" variant={tab === "productivity" ? "primary" : "outline"} onClick={() => setTab("productivity")}>Mechanic Productivity</Button>
+        <Button size="sm" variant={tab === "staff" ? "primary" : "outline"} onClick={() => setTab("staff")}>{tr("Staff Directory")}</Button>
+        <Button size="sm" variant={tab === "attendance" ? "primary" : "outline"} onClick={() => setTab("attendance")}>{tr("Daily Attendance")}</Button>
+        <Button size="sm" variant={tab === "productivity" ? "primary" : "outline"} onClick={() => setTab("productivity")}>{tr("Mechanic Productivity")}</Button>
       </div>
 
       <Card className="p-4 overflow-x-auto">
         {tab === "attendance" ? (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground">
                 <th className="py-3 px-2">Employee</th>
                 <th className="py-3 px-2">Work Date</th>
                 <th className="py-3 px-2">Check-In</th>
@@ -92,8 +94,8 @@ export default function EmployeesPage() {
                 <th className="py-3 px-2">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {attendance.map((a) => (
+            <tbody className="divide-y divide-border">
+              {attPager.pagedItems.map((a) => (
                 <tr key={a.id}>
                   <td className="py-3 px-2 font-medium">{a.employee_name}</td>
                   <td className="py-3 px-2">{a.work_date}</td>
@@ -107,23 +109,23 @@ export default function EmployeesPage() {
         ) : (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">Emp ID</th>
-                <th className="py-3 px-2">Name</th>
-                <th className="py-3 px-2">Role / Skills</th>
-                <th className="py-3 px-2">Hourly Cost</th>
-                <th className="py-3 px-2">Jobs</th>
-                <th className="py-3 px-2">Billed vs Actual</th>
-                <th className="py-3 px-2">Efficiency</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("Emp ID")}</th>
+                <th className="py-3 px-2">{tr("Name")}</th>
+                <th className="py-3 px-2">{tr("Role / Skills")}</th>
+                <th className="py-3 px-2">{tr("Hourly Cost")}</th>
+                <th className="py-3 px-2">{tr("Jobs")}</th>
+                <th className="py-3 px-2">{tr("Billed vs Actual")}</th>
+                <th className="py-3 px-2">{tr("Efficiency")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {employees.map((e) => (
+            <tbody className="divide-y divide-border">
+              {empPager.pagedItems.map((e) => (
                 <tr key={e.id}>
                   <td className="py-3 px-2 font-mono text-xs font-bold">{e.employee_code}</td>
                   <td className="py-3 px-2">
                     <div className="font-medium">{e.full_name_en}</div>
-                    {e.full_name_km && <div className="text-xs text-slate-500 khmer-safe">{e.full_name_km}</div>}
+                    {e.full_name_km && <div className="text-xs text-muted-foreground khmer-safe">{e.full_name_km}</div>}
                   </td>
                   <td className="py-3 px-2">
                     <div className="text-xs font-medium">{e.role_name_en}</div>
@@ -139,6 +141,25 @@ export default function EmployeesPage() {
               ))}
             </tbody>
           </table>
+        )}
+        {tab === "attendance" ? (
+          <PaginationBar
+            page={attPager.page}
+            totalPages={attPager.totalPages}
+            totalItems={attPager.totalItems}
+            pageSize={attPager.pageSize}
+            onPageChange={attPager.setPage}
+            onPageSizeChange={attPager.setPageSize}
+          />
+        ) : (
+          <PaginationBar
+            page={empPager.page}
+            totalPages={empPager.totalPages}
+            totalItems={empPager.totalItems}
+            pageSize={empPager.pageSize}
+            onPageChange={empPager.setPage}
+            onPageSizeChange={empPager.setPageSize}
+          />
         )}
       </Card>
     </div>

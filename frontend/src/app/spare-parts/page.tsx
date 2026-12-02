@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Barcode } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface PartRow {
   id: string;
@@ -23,8 +23,9 @@ interface PartRow {
 }
 
 export default function SparePartsPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<PartRow[]>([]);
+  const pager = usePagination(rows);
   const [q, setQ] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
   const [open, setOpen] = useState(false);
@@ -83,7 +84,7 @@ export default function SparePartsPage() {
         action={
           can("spare_parts", "create") && (
             <Button variant="secondary" onClick={() => setOpen(true)}>
-              <Plus className="h-4 w-4" /> Register Spare Part
+              <Plus className="h-4 w-4" /> {tr("Register Spare Part")}
             </Button>
           )
         }
@@ -92,46 +93,46 @@ export default function SparePartsPage() {
       <Card className="p-4">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[240px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="pl-9"
-              placeholder="Scan barcode or search SKU / part name..."
+              placeholder={tr("Scan barcode or search SKU / part name...")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
+          <label className="flex items-center gap-2 text-sm text-foreground khmer-safe">
             <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />
-            Low Stock Only
+            {tr("Low Stock Only")}
           </label>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">SKU / Barcode</th>
-                <th className="py-3 px-2">Part Name (EN / KM)</th>
-                <th className="py-3 px-2">Category</th>
-                <th className="py-3 px-2">Bin</th>
-                <th className="py-3 px-2">WAC Cost</th>
-                <th className="py-3 px-2">Sell Price</th>
-                <th className="py-3 px-2">Stock</th>
-                <th className="py-3 px-2">Status</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("SKU / Barcode")}</th>
+                <th className="py-3 px-2">{tr("Part Name (EN / KM)")}</th>
+                <th className="py-3 px-2">{tr("Category")}</th>
+                <th className="py-3 px-2">{tr("Bin")}</th>
+                <th className="py-3 px-2">{tr("WAC Cost")}</th>
+                <th className="py-3 px-2">{tr("Sell Price")}</th>
+                <th className="py-3 px-2">{tr("Stock")}</th>
+                <th className="py-3 px-2">{tr("Status")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50">
+            <tbody className="divide-y divide-border">
+              {pager.pagedItems.map((p) => (
+                <tr key={p.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2">
                     <div className="font-mono text-xs font-bold">{p.sku}</div>
-                    <div className="flex items-center gap-1 text-[11px] text-slate-400 font-mono">
+                    <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-mono">
                       <Barcode className="h-3 w-3" /> {p.barcode || "-"}
                     </div>
                   </td>
                   <td className="py-3 px-2">
                     <div className="font-medium">{p.name_en}</div>
-                    {p.name_km && <div className="text-xs text-slate-500 khmer-safe">{p.name_km}</div>}
+                    {p.name_km && <div className="text-xs text-muted-foreground khmer-safe">{p.name_km}</div>}
                   </td>
                   <td className="py-3 px-2"><Badge tone="slate">{p.category}</Badge></td>
                   <td className="py-3 px-2 font-mono text-xs">{p.bin_location || "-"}</td>
@@ -146,51 +147,59 @@ export default function SparePartsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Register Spare Part">
         <form onSubmit={handleCreate} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">SKU*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">SKU*</label>
               <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="FLT-TOY-999" required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Barcode</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Barcode</label>
               <Input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Part Name (EN)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Part Name (EN)*</label>
               <Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} required />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Part Name (Khmer)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Part Name (Khmer)</label>
               <Input value={form.name_km} onChange={(e) => setForm({ ...form, name_km: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Category</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
               <Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Unit (UOM)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Unit (UOM)</label>
               <Select value={form.uom} onChange={(e) => setForm({ ...form, uom: e.target.value })}>
                 {["PCS", "LITER", "SET", "BOTTLE", "METER"].map((u) => <option key={u} value={u}>{u}</option>)}
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Initial Cost (USD)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Cost (USD)</label>
               <Input type="number" step="0.01" value={form.wac_cost_usd} onChange={(e) => setForm({ ...form, wac_cost_usd: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Selling Price (USD)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Selling Price (USD)*</label>
               <Input type="number" step="0.01" value={form.selling_price_usd} onChange={(e) => setForm({ ...form, selling_price_usd: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Min Stock Alert</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Min Stock Alert</label>
               <Input type="number" value={form.min_stock_level} onChange={(e) => setForm({ ...form, min_stock_level: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Opening Qty</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Opening Qty</label>
               <Input type="number" value={form.initial_stock_qty} onChange={(e) => setForm({ ...form, initial_stock_qty: e.target.value })} />
             </div>
           </div>

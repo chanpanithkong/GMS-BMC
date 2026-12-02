@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, ArrowRightLeft, History } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface VehicleRow {
   id: string;
@@ -44,8 +44,9 @@ interface VehicleHistoryData {
 }
 
 export default function VehiclesPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<VehicleRow[]>([]);
+  const pager = usePagination(rows);
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -126,7 +127,7 @@ export default function VehiclesPage() {
         action={
           can("vehicles", "create") && (
             <Button variant="secondary" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" /> Register Vehicle
+              <Plus className="h-4 w-4" /> {tr("Register Vehicle")}
             </Button>
           )
         }
@@ -134,38 +135,39 @@ export default function VehiclesPage() {
 
       <Card className="p-4">
         <div className="mb-4 relative max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input className="pl-9" placeholder="Search plate (e.g. PP 2AB-1234), VIN, owner..." value={q} onChange={(e) => setQ(e.target.value)} />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-9" placeholder={tr("Search plate (e.g. PP 2AB-1234), VIN, owner...")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">License Plate</th>
-                <th className="py-3 px-2">Make / Model / Year</th>
-                <th className="py-3 px-2">VIN</th>
-                <th className="py-3 px-2">Owner</th>
-                <th className="py-3 px-2">Fuel / Trans</th>
-                <th className="py-3 px-2">Odometer</th>
-                <th className="py-3 px-2 text-right">Actions</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("License Plate")}</th>
+                <th className="py-3 px-2">{tr("Make / Model / Year")}</th>
+                <th className="py-3 px-2">{tr("VIN")}</th>
+                <th className="py-3 px-2">{tr("Owner")}</th>
+                <th className="py-3 px-2">{tr("Fuel / Trans")}</th>
+                <th className="py-3 px-2">{tr("Odometer")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((v) => (
-                <tr key={v.id} className="hover:bg-slate-50">
+            <tbody className="divide-y divide-border">
+              {pager.pagedItems.map((v) => (
+                <tr key={v.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2">
-                    <span className="inline-block rounded-md border-2 border-blue-700 bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-blue-900">
-                      {v.license_plate}
+                    <span className="inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-800 bg-card shadow-2xs">
+                      <span className="bg-blue-800 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white">KH</span>
+                      <span className="px-2 py-0.5 font-mono text-xs font-bold tracking-wide text-blue-950">{v.license_plate}</span>
                     </span>
                   </td>
                   <td className="py-3 px-2 font-medium">
                     {v.make} {v.model} {v.manufacture_year || ""}
                   </td>
-                  <td className="py-3 px-2 font-mono text-xs text-slate-500">{v.vin || "-"}</td>
+                  <td className="py-3 px-2 font-mono text-xs text-muted-foreground">{v.vin || "-"}</td>
                   <td className="py-3 px-2">
                     <div>{v.owner_name_en}</div>
-                    <div className="text-xs text-slate-400">{v.owner_phone}</div>
+                    <div className="text-xs text-muted-foreground">{v.owner_phone}</div>
                   </td>
                   <td className="py-3 px-2">
                     <Badge tone="slate">{v.fuel_type}</Badge>
@@ -173,7 +175,7 @@ export default function VehiclesPage() {
                   <td className="py-3 px-2 font-mono text-xs">{v.current_odometer_km.toLocaleString()} km</td>
                   <td className="py-3 px-2 text-right space-x-1.5">
                     <Button size="sm" variant="outline" onClick={() => openHistory(v.id)}>
-                      <History className="h-3.5 w-3.5" /> History
+                      <History className="h-3.5 w-3.5" /> {tr("History")}
                     </Button>
                     {can("vehicles", "update") && (
                       <Button size="sm" variant="ghost" onClick={() => setTransferTarget(v)}>
@@ -186,13 +188,21 @@ export default function VehiclesPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register Vehicle">
         <form onSubmit={handleCreate} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Owner (Mandatory BR-001)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Owner (Mandatory BR-001)*</label>
               <Select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} required>
                 <option value="">Select Customer...</option>
                 {customers.map((c) => (
@@ -203,31 +213,31 @@ export default function VehiclesPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">License Plate*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">License Plate*</label>
               <Input value={form.license_plate} onChange={(e) => setForm({ ...form, license_plate: e.target.value })} placeholder="PP 2AB-1234" required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">VIN (17-char ISO 3779)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">VIN (17-char ISO 3779)</label>
               <Input value={form.vin} onChange={(e) => setForm({ ...form, vin: e.target.value })} maxLength={17} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Make*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Make*</label>
               <Input value={form.make} onChange={(e) => setForm({ ...form, make: e.target.value })} placeholder="Toyota" required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Model*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Model*</label>
               <Input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Camry" required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Year</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Year</label>
               <Input type="number" value={form.manufacture_year} onChange={(e) => setForm({ ...form, manufacture_year: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Odometer (km)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Odometer (km)</label>
               <Input type="number" value={form.current_odometer_km} onChange={(e) => setForm({ ...form, current_odometer_km: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Fuel Type</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Fuel Type</label>
               <Select value={form.fuel_type} onChange={(e) => setForm({ ...form, fuel_type: e.target.value })}>
                 <option value="PETROL">Petrol</option>
                 <option value="DIESEL">Diesel</option>
@@ -236,7 +246,7 @@ export default function VehiclesPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Vehicle Type</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle Type</label>
               <Select value={form.vehicle_type} onChange={(e) => setForm({ ...form, vehicle_type: e.target.value })}>
                 <option value="SEDAN">Sedan</option>
                 <option value="SUV">SUV</option>
@@ -257,7 +267,7 @@ export default function VehiclesPage() {
       <Modal open={Boolean(transferTarget)} onClose={() => setTransferTarget(null)} title={`Transfer Ownership — ${transferTarget?.license_plate}`}>
         <form onSubmit={handleTransfer} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">New Customer Owner*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">New Customer Owner*</label>
             <Select value={newCustomerId} onChange={(e) => setNewCustomerId(e.target.value)} required>
               <option value="">Select New Owner...</option>
               {customers.map((c) => (
@@ -266,7 +276,7 @@ export default function VehiclesPage() {
             </Select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Transfer Notes</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Transfer Notes</label>
             <Input value={transferNotes} onChange={(e) => setTransferNotes(e.target.value)} placeholder="Vehicle sold, history retained" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
@@ -280,7 +290,7 @@ export default function VehiclesPage() {
         {history && (
           <div className="space-y-3 text-sm">
             {history.work_orders.length === 0 ? (
-              <div className="text-slate-500">No historical work orders recorded yet.</div>
+              <div className="text-muted-foreground">No historical work orders recorded yet.</div>
             ) : (
               history.work_orders.map((w) => (
                 <Card key={w.id} className="p-3">
@@ -288,12 +298,12 @@ export default function VehiclesPage() {
                     <span className="font-mono font-bold">{w.wo_number}</span>
                     <Badge tone="blue">{w.status}</Badge>
                   </div>
-                  <div className="mt-1 text-xs text-slate-500">
+                  <div className="mt-1 text-xs text-muted-foreground">
                     {new Date(w.created_at).toLocaleDateString()} · Odometer: {w.odometer_in_km.toLocaleString()} km
                   </div>
-                  <p className="mt-2 text-xs text-slate-700">{w.customer_complaints}</p>
+                  <p className="mt-2 text-xs text-foreground">{w.customer_complaints}</p>
                   {w.services.length > 0 && (
-                    <div className="mt-2 text-xs text-slate-600">
+                    <div className="mt-2 text-xs text-muted-foreground">
                       <strong>Services:</strong> {w.services.join(", ")}
                     </div>
                   )}

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ArrowLeftRight, SlidersHorizontal } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface StockRow {
   id: string;
@@ -36,10 +36,12 @@ interface WarehouseOpt {
 }
 
 export default function InventoryPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const [tab, setTab] = useState<"stocks" | "ledger">("stocks");
   const [stocks, setStocks] = useState<StockRow[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const stocksPager = usePagination(stocks);
+  const ledgerPager = usePagination(ledger);
   const [warehouses, setWarehouses] = useState<WarehouseOpt[]>([]);
   const [adjOpen, setAdjOpen] = useState(false);
   const [xferOpen, setXferOpen] = useState(false);
@@ -104,12 +106,12 @@ export default function InventoryPage() {
           <div className="flex gap-2">
             {can("inventory", "approve") && (
               <Button variant="outline" onClick={() => setAdjOpen(true)}>
-                <SlidersHorizontal className="h-4 w-4" /> Stock Adjustment
+                <SlidersHorizontal className="h-4 w-4" /> {tr("Stock Adjustment")}
               </Button>
             )}
             {can("inventory", "create") && (
               <Button variant="secondary" onClick={() => setXferOpen(true)}>
-                <ArrowLeftRight className="h-4 w-4" /> Warehouse Transfer
+                <ArrowLeftRight className="h-4 w-4" /> {tr("Warehouse Transfer")}
               </Button>
             )}
           </div>
@@ -129,18 +131,18 @@ export default function InventoryPage() {
         {tab === "stocks" ? (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">Warehouse</th>
-                <th className="py-3 px-2">SKU</th>
-                <th className="py-3 px-2">Part Name</th>
-                <th className="py-3 px-2">On Hand</th>
-                <th className="py-3 px-2">WAC Cost</th>
-                <th className="py-3 px-2">Asset Value</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("Warehouse")}</th>
+                <th className="py-3 px-2">{tr("SKU")}</th>
+                <th className="py-3 px-2">{tr("Part Name")}</th>
+                <th className="py-3 px-2">{tr("On Hand")}</th>
+                <th className="py-3 px-2">{tr("WAC Cost")}</th>
+                <th className="py-3 px-2">{tr("Asset Value")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {stocks.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50">
+            <tbody className="divide-y divide-border">
+              {stocksPager.pagedItems.map((s) => (
+                <tr key={s.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2"><Badge tone="slate">{s.warehouse_name}</Badge></td>
                   <td className="py-3 px-2 font-mono text-xs font-semibold">{s.sku}</td>
                   <td className="py-3 px-2">{s.part_name_en}</td>
@@ -154,20 +156,20 @@ export default function InventoryPage() {
         ) : (
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">Timestamp</th>
-                <th className="py-3 px-2">Ref #</th>
-                <th className="py-3 px-2">Txn Type</th>
-                <th className="py-3 px-2">Part</th>
-                <th className="py-3 px-2">Warehouse</th>
-                <th className="py-3 px-2">Qty (+/-)</th>
-                <th className="py-3 px-2">Balance After</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("Timestamp")}</th>
+                <th className="py-3 px-2">{tr("Ref #")}</th>
+                <th className="py-3 px-2">{tr("Txn Type")}</th>
+                <th className="py-3 px-2">{tr("Part")}</th>
+                <th className="py-3 px-2">{tr("Warehouse")}</th>
+                <th className="py-3 px-2">{tr("Qty (+/-)")}</th>
+                <th className="py-3 px-2">{tr("Balance After")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {ledger.map((l) => (
-                <tr key={l.id} className="hover:bg-slate-50 text-xs">
-                  <td className="py-2.5 px-2 text-slate-500">{new Date(l.created_at).toLocaleString()}</td>
+            <tbody className="divide-y divide-border">
+              {ledgerPager.pagedItems.map((l) => (
+                <tr key={l.id} className="hover:bg-muted/40 text-xs">
+                  <td className="py-2.5 px-2 text-muted-foreground">{new Date(l.created_at).toLocaleString()}</td>
                   <td className="py-2.5 px-2 font-mono font-semibold">{l.reference_no}</td>
                   <td className="py-2.5 px-2"><Badge tone={l.qty_delta >= 0 ? "emerald" : "amber"}>{l.txn_type}</Badge></td>
                   <td className="py-2.5 px-2">{l.sku} — {l.part_name}</td>
@@ -180,6 +182,25 @@ export default function InventoryPage() {
               ))}
             </tbody>
           </table>
+        )}
+        {tab === "stocks" ? (
+          <PaginationBar
+            page={stocksPager.page}
+            totalPages={stocksPager.totalPages}
+            totalItems={stocksPager.totalItems}
+            pageSize={stocksPager.pageSize}
+            onPageChange={stocksPager.setPage}
+            onPageSizeChange={stocksPager.setPageSize}
+          />
+        ) : (
+          <PaginationBar
+            page={ledgerPager.page}
+            totalPages={ledgerPager.totalPages}
+            totalItems={ledgerPager.totalItems}
+            pageSize={ledgerPager.pageSize}
+            onPageChange={ledgerPager.setPage}
+            onPageSizeChange={ledgerPager.setPageSize}
+          />
         )}
       </Card>
 

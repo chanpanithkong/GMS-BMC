@@ -5,7 +5,7 @@ import { Plus, Search, Wrench, CheckCircle2, Receipt, PackageCheck } from "lucid
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, Select, statusTone } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface WODetail {
   id: string;
@@ -79,9 +79,10 @@ const WO_STATUSES = [
 ];
 
 export default function WorkOrdersPage() {
-  const { t, can } = useAuth();
+  const { t, tr, can } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<WODetail[]>([]);
+  const pager = usePagination(rows);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
   const [services, setServices] = useState<ServiceOpt[]>([]);
   const [parts, setParts] = useState<PartOpt[]>([]);
@@ -222,7 +223,7 @@ export default function WorkOrdersPage() {
         action={
           can("work_orders", "create") && (
             <Button variant="secondary" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" /> Create Work Order
+              <Plus className="h-4 w-4" /> {tr("Create Work Order")}
             </Button>
           )
         }
@@ -233,43 +234,43 @@ export default function WorkOrdersPage() {
           <button
             key={st}
             onClick={() => setStatusTab(st)}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border ${
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border khmer-safe ${
               statusTab === st
-                ? "border-slate-900 bg-slate-900 text-white"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:bg-muted/40"
             }`}
           >
-            {st.replaceAll("_", " ")}
+            {tr(st)}
           </button>
         ))}
       </div>
 
       <Card className="p-4">
         <div className="mb-4 relative max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input className="pl-9" placeholder="Search WO #, plate, or customer..." value={q} onChange={(e) => setQ(e.target.value)} />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-9" placeholder={tr("Search WO #, plate, or customer...")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
-                <th className="py-3 px-2">WO #</th>
-                <th className="py-3 px-2">Vehicle</th>
-                <th className="py-3 px-2">Customer</th>
-                <th className="py-3 px-2">Bay</th>
-                <th className="py-3 px-2">Status</th>
-                <th className="py-3 px-2">Total ($)</th>
-                <th className="py-3 px-2 text-right">Actions</th>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("WO #")}</th>
+                <th className="py-3 px-2">{tr("Vehicle")}</th>
+                <th className="py-3 px-2">{tr("Customer")}</th>
+                <th className="py-3 px-2">{tr("Bay")}</th>
+                <th className="py-3 px-2">{tr("Status")}</th>
+                <th className="py-3 px-2">{tr("Total ($)")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((w) => (
-                <tr key={w.id} className="hover:bg-slate-50">
+            <tbody className="divide-y divide-border">
+              {pager.pagedItems.map((w) => (
+                <tr key={w.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2 font-mono text-xs font-bold">{w.wo_number}</td>
                   <td className="py-3 px-2">
                     <span className="font-mono font-bold text-blue-700">{w.license_plate}</span>
-                    <div className="text-xs text-slate-500">{w.vehicle_label}</div>
+                    <div className="text-xs text-muted-foreground">{w.vehicle_label}</div>
                   </td>
                   <td className="py-3 px-2">{w.customer_name}</td>
                   <td className="py-3 px-2 font-mono text-xs">{w.bay_number || "-"}</td>
@@ -279,7 +280,7 @@ export default function WorkOrdersPage() {
                   <td className="py-3 px-2 font-semibold">{formatUSD(w.total_usd)}</td>
                   <td className="py-3 px-2 text-right">
                     <Button size="sm" variant="outline" onClick={() => setSelected(w)}>
-                      <Wrench className="h-3.5 w-3.5" /> Open Job Card
+                      <Wrench className="h-3.5 w-3.5" /> {tr("Open Job Card")}
                     </Button>
                   </td>
                 </tr>
@@ -287,12 +288,20 @@ export default function WorkOrdersPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={pager.page}
+          totalPages={pager.totalPages}
+          totalItems={pager.totalItems}
+          pageSize={pager.pageSize}
+          onPageChange={pager.setPage}
+          onPageSizeChange={pager.setPageSize}
+        />
       </Card>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create New Work Order (Job Card)">
         <form onSubmit={handleCreate} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Vehicle*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
             <Select value={form.vehicle_id} onChange={(e) => setForm({ ...form, vehicle_id: e.target.value })} required>
               <option value="">Select Vehicle...</option>
               {vehicles.map((v) => (
@@ -304,7 +313,7 @@ export default function WorkOrdersPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Bay</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Bay</label>
               <Select value={form.bay_number} onChange={(e) => setForm({ ...form, bay_number: e.target.value })}>
                 {["BAY-01", "BAY-02", "BAY-03", "BAY-04", "BAY-05"].map((b) => (
                   <option key={b} value={b}>{b}</option>
@@ -312,7 +321,7 @@ export default function WorkOrdersPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Priority</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Priority</label>
               <Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
                 <option value="NORMAL">Normal</option>
                 <option value="HIGH">High</option>
@@ -321,11 +330,11 @@ export default function WorkOrdersPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Customer Complaints / Symptoms*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Customer Complaints / Symptoms*</label>
             <Input value={form.customer_complaints} onChange={(e) => setForm({ ...form, customer_complaints: e.target.value })} required />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Initial Labor Service</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Labor Service</label>
             <Select value={form.service_id} onChange={(e) => setForm({ ...form, service_id: e.target.value })}>
               <option value="">None (Draft)</option>
               {services.map((s) => (
@@ -335,7 +344,7 @@ export default function WorkOrdersPage() {
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600">Initial Spare Part</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Spare Part</label>
               <Select value={form.part_id} onChange={(e) => setForm({ ...form, part_id: e.target.value })}>
                 <option value="">None</option>
                 {parts.map((p) => (
@@ -344,7 +353,7 @@ export default function WorkOrdersPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Qty</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Qty</label>
               <Input type="number" step="0.1" value={form.part_qty} onChange={(e) => setForm({ ...form, part_qty: e.target.value })} />
             </div>
           </div>
@@ -359,10 +368,10 @@ export default function WorkOrdersPage() {
       <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title={selected ? `${selected.wo_number} — ${selected.license_plate}` : ""} maxWidth="max-w-4xl">
         {selected && (
           <div className="space-y-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-3">
               <div>
-                <div className="font-semibold text-slate-900">{selected.customer_name} · {selected.vehicle_label}</div>
-                <div className="text-xs text-slate-500">Complaints: {selected.customer_complaints}</div>
+                <div className="font-semibold text-foreground">{selected.customer_name} · {selected.vehicle_label}</div>
+                <div className="text-xs text-muted-foreground">Complaints: {selected.customer_complaints}</div>
               </div>
               <div className="flex items-center gap-2">
                 <Badge tone={statusTone(selected.status)}>{selected.status}</Badge>
@@ -395,10 +404,10 @@ export default function WorkOrdersPage() {
             </div>
 
             <div>
-              <h4 className="mb-2 font-semibold text-slate-800">Labor Services ({selected.services.length})</h4>
+              <h4 className="mb-2 font-semibold text-foreground">Labor Services ({selected.services.length})</h4>
               <div className="space-y-1.5">
                 {selected.services.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                  <div key={s.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
                     <div>
                       <span className="font-medium">{s.description_en}</span>
                       {s.is_supplemental && !s.supplemental_approved && <Badge tone="amber" className="ml-2">Needs Supplemental Approval</Badge>}
@@ -413,13 +422,13 @@ export default function WorkOrdersPage() {
             </div>
 
             <div>
-              <h4 className="mb-2 font-semibold text-slate-800">Spare Parts ({selected.parts.length})</h4>
+              <h4 className="mb-2 font-semibold text-foreground">Spare Parts ({selected.parts.length})</h4>
               <div className="space-y-1.5">
                 {selected.parts.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                  <div key={p.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
                     <div>
                       <span className="font-medium">{p.description_en}</span>
-                      <span className="ml-2 text-slate-500">Req: {p.requested_qty} · Issued: {p.issued_qty}</span>
+                      <span className="ml-2 text-muted-foreground">Req: {p.requested_qty} · Issued: {p.issued_qty}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       {p.issued_qty < p.requested_qty && can("inventory", "create") && !selected.is_financially_locked && (

@@ -448,3 +448,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
     ])
 
     await db.commit()
+
+    from app.services.seed_rich import seed_rich_demo_data
+
+    await seed_rich_demo_data(db)

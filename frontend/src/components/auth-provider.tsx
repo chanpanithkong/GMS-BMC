@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch, clearTokens, getAccessToken, setTokens } from "@/lib/api";
-import { DICTIONARY, Lang } from "@/lib/i18n";
+import { DICTIONARY, Lang, setCurrentLang, translate, tStatus } from "@/lib/i18n";
 
 export interface UserProfile {
   id: string;
@@ -14,6 +14,7 @@ export interface UserProfile {
   phone: string;
   role_code: string;
   role_name_en: string;
+  role_name_km?: string;
   branch_id?: string | null;
   preferred_lang: Lang;
   permissions: Record<string, Record<string, boolean>>;
@@ -27,6 +28,8 @@ interface AuthContextValue {
   exchangeRate: number;
   setExchangeRate: (r: number) => void;
   t: (typeof DICTIONARY)["en"] | (typeof DICTIONARY)["km"];
+  tr: (text: string, vars?: Record<string, string | number | null | undefined>) => string;
+  ts: (status: string) => string;
   can: (module: string, action?: string) => boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -38,7 +41,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [lang, setLangState] = useState<Lang>("en");
+  const [lang, setLangState] = useState<Lang>(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("gms.lang");
+      if (saved === "km" || saved === "en") return saved;
+    }
+    return "en";
+  });
   const [exchangeRate, setExchangeRate] = useState<number>(4050);
   const pathname = usePathname();
   const router = useRouter();
@@ -69,6 +78,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    setCurrentLang(lang);
+    try {
+      localStorage.setItem("gms.lang", lang);
+    } catch {
+      // ignore
+    }
+  }, [lang]);
+
+  useEffect(() => {
     refreshProfile();
   }, [refreshProfile]);
 
@@ -80,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const setLang = async (l: Lang) => {
     setLangState(l);
+    setCurrentLang(l);
     if (user) {
       try {
         await apiFetch("/auth/me/language", {
@@ -91,6 +110,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
   };
+
+  const tr = useCallback(
+    (text: string, vars?: Record<string, string | number | null | undefined>) => translate(text, lang, vars),
+    [lang]
+  );
+
+  const ts = useCallback((status: string) => tStatus(status, lang), [lang]);
 
   const can = useCallback(
     (module: string, action = "view"): boolean => {
@@ -149,6 +175,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         exchangeRate,
         setExchangeRate,
         t: DICTIONARY[lang],
+        tr,
+        ts,
         can,
         login,
         logout,
