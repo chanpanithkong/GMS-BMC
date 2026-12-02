@@ -1,0 +1,292 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { Plus, Search, Eye } from "lucide-react";
+import { useAuth } from "@/components/auth-provider";
+import { apiFetch, formatUSD } from "@/lib/api";
+import { Badge, Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
+
+interface CustomerRow {
+  id: string;
+  customer_code: string;
+  customer_type: "INDIVIDUAL" | "CORPORATE";
+  name_en: string;
+  name_km?: string;
+  phone_primary: string;
+  telegram_chat_id?: string;
+  email?: string;
+  vat_tin?: string;
+  address?: string;
+  credit_limit_usd: number;
+  payment_terms_days: number;
+  vehicles_count: number;
+  total_spend_usd: number;
+  balance_due_usd: number;
+}
+
+interface CustomerDetail extends CustomerRow {
+  vehicles: { id: string; license_plate: string; make: string; model: string; current_odometer_km: number }[];
+  work_orders: { id: string; wo_number: string; status: string; created_at: string }[];
+  invoices: { id: string; invoice_number: string; status: string; grand_total_usd: number; balance_due_usd: number }[];
+}
+
+export default function CustomersPage() {
+  const { t, can } = useAuth();
+  const [rows, setRows] = useState<CustomerRow[]>([]);
+  const [q, setQ] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [hasBalance, setHasBalance] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detail, setDetail] = useState<CustomerDetail | null>(null);
+  const [err, setErr] = useState("");
+
+  const [form, setForm] = useState({
+    customer_type: "INDIVIDUAL",
+    name_en: "",
+    name_km: "",
+    phone_primary: "",
+    telegram_chat_id: "",
+    email: "",
+    vat_tin: "",
+    address: "",
+    credit_limit_usd: "0",
+    payment_terms_days: "0",
+    notes: "",
+  });
+
+  const load = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (typeFilter) params.set("type", typeFilter);
+    if (hasBalance) params.set("has_balance", "true");
+    const data = await apiFetch<CustomerRow[]>(`/customers?${params.toString()}`);
+    setRows(data);
+  }, [q, typeFilter, hasBalance]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/customers", {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          credit_limit_usd: Number(form.credit_limit_usd || 0),
+          payment_terms_days: Number(form.payment_terms_days || 0),
+        }),
+      });
+      setCreateOpen(false);
+      setForm({
+        customer_type: "INDIVIDUAL",
+        name_en: "",
+        name_km: "",
+        phone_primary: "",
+        telegram_chat_id: "",
+        email: "",
+        vat_tin: "",
+        address: "",
+        credit_limit_usd: "0",
+        payment_terms_days: "0",
+        notes: "",
+      });
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to save customer");
+    }
+  };
+
+  const openDetail = async (id: string) => {
+    const d = await apiFetch<CustomerDetail>(`/customers/${id}`);
+    setDetail(d);
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={t.nav.customers}
+        subtitle="Individual vehicle owners & corporate fleet accounts with VAT TIN & credit terms"
+        action={
+          can("customers", "create") && (
+            <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" /> Register Customer
+            </Button>
+          )
+        }
+      />
+
+      <Card className="p-4">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              className="pl-9"
+              placeholder="Search code, name (EN/KM), phone, plate, or VAT TIN..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+          <Select className="w-44" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+            <option value="">All Types</option>
+            <option value="INDIVIDUAL">Individual</option>
+            <option value="CORPORATE">Corporate / Fleet</option>
+          </Select>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={hasBalance} onChange={(e) => setHasBalance(e.target.checked)} />
+            Has Receivable Balance
+          </label>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
+                <th className="py-3 px-2">Code</th>
+                <th className="py-3 px-2">Name (EN / KM)</th>
+                <th className="py-3 px-2">Type</th>
+                <th className="py-3 px-2">Phone</th>
+                <th className="py-3 px-2">Vehicles</th>
+                <th className="py-3 px-2">Total Spend</th>
+                <th className="py-3 px-2">Balance Due</th>
+                <th className="py-3 px-2 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((c) => (
+                <tr key={c.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-2 font-mono text-xs font-semibold">{c.customer_code}</td>
+                  <td className="py-3 px-2">
+                    <div className="font-medium text-slate-900">{c.name_en}</div>
+                    {c.name_km && <div className="text-xs text-slate-500 khmer-safe">{c.name_km}</div>}
+                  </td>
+                  <td className="py-3 px-2">
+                    <Badge tone={c.customer_type === "CORPORATE" ? "indigo" : "slate"}>{c.customer_type}</Badge>
+                  </td>
+                  <td className="py-3 px-2 font-mono text-xs">{c.phone_primary}</td>
+                  <td className="py-3 px-2">{c.vehicles_count}</td>
+                  <td className="py-3 px-2 font-medium">{formatUSD(c.total_spend_usd)}</td>
+                  <td className="py-3 px-2 font-semibold text-rose-600">{formatUSD(c.balance_due_usd)}</td>
+                  <td className="py-3 px-2 text-right">
+                    <Button size="sm" variant="outline" onClick={() => openDetail(c.id)}>
+                      <Eye className="h-3.5 w-3.5" /> Dossier
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-sm text-slate-400">
+                    {t.common.empty}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register New Customer">
+        <form onSubmit={handleCreate} className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Customer Type</label>
+              <Select value={form.customer_type} onChange={(e) => setForm({ ...form, customer_type: e.target.value })}>
+                <option value="INDIVIDUAL">Individual</option>
+                <option value="CORPORATE">Corporate / Fleet</option>
+              </Select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Primary Phone (Cambodia)*</label>
+              <Input
+                value={form.phone_primary}
+                onChange={(e) => setForm({ ...form, phone_primary: e.target.value })}
+                placeholder="012345678 or +85512345678"
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Full Name / Company (EN)*</label>
+              <Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} required />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Name (Khmer Unicode)</label>
+              <Input value={form.name_km} onChange={(e) => setForm({ ...form, name_km: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Telegram Handle</label>
+              <Input value={form.telegram_chat_id} onChange={(e) => setForm({ ...form, telegram_chat_id: e.target.value })} placeholder="@username" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">VAT TIN (Corporate)</label>
+              <Input value={form.vat_tin} onChange={(e) => setForm({ ...form, vat_tin: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Credit Limit (USD)</label>
+              <Input type="number" step="0.01" value={form.credit_limit_usd} onChange={(e) => setForm({ ...form, credit_limit_usd: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Payment Terms (Days)</label>
+              <Select value={form.payment_terms_days} onChange={(e) => setForm({ ...form, payment_terms_days: e.target.value })}>
+                <option value="0">Cash on Delivery (0)</option>
+                <option value="15">Net 15</option>
+                <option value="30">Net 30</option>
+              </Select>
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Address (Province / Khan / Sangkat)</label>
+            <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </div>
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="secondary">
+              Save Customer
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title={detail ? `${detail.customer_code} — ${detail.name_en}` : ""} maxWidth="max-w-3xl">
+        {detail && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-xs">
+              <div><strong>Phone:</strong> {detail.phone_primary}</div>
+              <div><strong>VAT TIN:</strong> {detail.vat_tin || "-"}</div>
+              <div><strong>Credit Limit:</strong> {formatUSD(detail.credit_limit_usd)}</div>
+              <div><strong>Balance Due:</strong> <span className="font-semibold text-rose-600">{formatUSD(detail.balance_due_usd)}</span></div>
+            </div>
+            <div>
+              <h4 className="mb-2 font-semibold text-slate-800">Registered Vehicles ({detail.vehicles.length})</h4>
+              <div className="space-y-1.5">
+                {detail.vehicles.map((v) => (
+                  <div key={v.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2">
+                    <span className="font-mono font-bold text-blue-700">{v.license_plate}</span>
+                    <span>{v.make} {v.model}</span>
+                    <span className="text-xs text-slate-500">{v.current_odometer_km.toLocaleString()} km</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div>
+              <h4 className="mb-2 font-semibold text-slate-800">Recent Work Orders ({detail.work_orders.length})</h4>
+              <div className="space-y-1">
+                {detail.work_orders.map((w) => (
+                  <div key={w.id} className="flex justify-between text-xs border-b py-1.5">
+                    <span className="font-mono font-medium">{w.wo_number}</span>
+                    <Badge tone="blue">{w.status}</Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
