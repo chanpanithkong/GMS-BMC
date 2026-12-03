@@ -23,6 +23,8 @@ import {
   UserCheck,
   BarChart3,
   Settings,
+  ShieldCheck,
+  BellRing,
   PanelLeft,
   ChevronDown,
   ChevronRight,
@@ -36,6 +38,7 @@ import {
   Minimize2,
   ArrowRight,
   Coins,
+  Clock,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
@@ -276,6 +279,33 @@ function NotificationsDropdown({
           });
         }
       }
+      if (can("warranty", "view")) {
+        const wars = await apiFetch<{ id: string; warranty_no: string; license_plate: string; end_date: string; status: string }[]>(
+          "/warranties?status=ACTIVE"
+        );
+        const soon = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
+        for (const w of wars.filter((x) => x.end_date <= soon).slice(0, 2)) {
+          collected.push({
+            id: `war-${w.id}`,
+            severity: "WARNING",
+            title: tr("Expiring warranty"),
+            subtitle: `${w.warranty_no} · ${w.license_plate} (${w.end_date})`,
+            href: "/warranty",
+          });
+        }
+      }
+      const persisted = await apiFetch<{ items: { id: string; severity: "CRITICAL" | "WARNING" | "INFO"; title: string; message: string; href: string; is_read: boolean }[] }>(
+        "/notifications?unread_only=true"
+      );
+      for (const n of (persisted.items || []).slice(0, 4)) {
+        collected.push({
+          id: `ntf-${n.id}`,
+          severity: n.severity,
+          title: n.title,
+          subtitle: n.message,
+          href: n.href || "/notifications",
+        });
+      }
     } catch {
       // ignore non-critical alert fetch failures
     }
@@ -379,7 +409,7 @@ function NotificationsDropdown({
           </div>
 
           <Link
-            href="/spare-parts?low_stock=1"
+            href="/notifications"
             onClick={() => setOpen(false)}
             className="block border-t border-border bg-muted/40 px-3.5 py-2 text-center text-xs font-medium text-primary hover:bg-muted khmer-safe"
           >
@@ -421,7 +451,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         items: [
           { href: "/work-orders", label: t.nav.workOrders, icon: Wrench, module: "work_orders" },
           { href: "/workshop", label: t.nav.workshop, icon: Gauge, module: "workshop" },
+          { href: "/my-jobs", label: t.nav.myJobs, icon: Clock, module: "workshop" },
           { href: "/services", label: t.nav.services, icon: ListChecks, module: "services" },
+          { href: "/warranty", label: t.nav.warranty, icon: ShieldCheck, module: "warranty" },
+          { href: "/warranty/maintenance", label: t.nav.maintenance, icon: BellRing, module: "warranty" },
         ],
       },
       {
@@ -450,6 +483,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         items: [
           { href: "/employees", label: t.nav.employees, icon: UserCheck, module: "employees" },
           { href: "/reports", label: t.nav.reports, icon: BarChart3, module: "reports" },
+          { href: "/notifications", label: t.nav.notifications, icon: Bell, module: "notifications" },
           { href: "/settings", label: t.nav.settings, icon: Settings, module: "settings" },
         ],
       },
@@ -477,7 +511,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  if (pathname === "/login") {
+  if (pathname === "/login" || pathname === "/reset-password" || pathname.startsWith("/p/")) {
     return <>{children}</>;
   }
 
@@ -762,7 +796,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <div className="h-px bg-border" />
                     <DisplaySettings tr={tr} />
                     <div className="h-px bg-border" />
-                    <div className="p-1.5">
+                    <div className="p-1.5 space-y-0.5">
+                      <Link
+                        href="/account"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-accent"
+                      >
+                        <UserCheck className="size-4 text-primary" />
+                        <span>{tr("My Account")}</span>
+                      </Link>
                       <button
                         type="button"
                         onClick={logout}

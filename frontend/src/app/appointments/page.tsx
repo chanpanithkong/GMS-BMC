@@ -108,6 +108,11 @@ export default function AppointmentsPage() {
     await load();
   };
 
+  const handleNoShow = async (id: string) => {
+    await apiFetch(`/appointments/${id}/noshow`, { method: "POST" });
+    await load();
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -190,6 +195,9 @@ export default function AppointmentsPage() {
                           </Button>
                           <Button size="sm" variant="secondary" onClick={() => handleCheckIn(a.id, "WORK_ORDER")}>
                             {tr("Create WO")}
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => handleNoShow(a.id)}>
+                            {tr("No Show")}
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => handleCancel(a.id)}>
                             <XCircle className="h-3.5 w-3.5 text-rose-600" />

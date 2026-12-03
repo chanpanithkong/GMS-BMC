@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import List, Optional
 import uuid
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,11 +23,13 @@ from app.models.inventory import (
     PurchaseReturn,
     SparePart,
     Supplier,
+    SupplierInvoice,
     SupplierPayment,
     Warehouse,
 )
 from app.schemas.common import ok
-from app.services.common import next_document_number
+from app.services.common import get_system_settings, next_document_number
+from app.services.export_service import render_document_pdf
 
 router = APIRouter(tags=["Suppliers & Purchasing"])
 
@@ -87,6 +89,16 @@ class SupplierPaymentRequest(BaseModel):
     po_id: uuid.UUID
     amount_usd: Decimal = Field(..., gt=0)
     payment_method: str = "BANK_TRANSFER"
+    notes: Optional[str] = None
+
+
+class SupplierInvoiceCreateRequest(BaseModel):
+    supplier_id: uuid.UUID
+    purchase_order_id: Optional[uuid.UUID] = None
+    supplier_inv_no: str = Field(..., min_length=2, max_length=60)
+    invoice_date: Optional[date] = None
+    due_date: Optional[date] = None
+    amount_usd: Decimal = Field(..., gt=0)
     notes: Optional[str] = None
 
 
@@ -444,3 +456,256 @@ async def record_supplier_payment(
     )
     await db.commit()
     return ok({"payment_ref": ref, "po_paid_usd": float(po.paid_amount_usd)})
+
+
+@router.post("/purchase-orders/generate-low-stock", status_code=201)
+async def generate_pos_from_low_stock(
+    current_user: CurrentUser = Depends(require_permission("purchasing", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-093: Generate draft POs from low-stock parts."""
+    wh = (await db.execute(select(Warehouse).where(Warehouse.is_default == True))).scalar_one_or_none()
+    if not wh:
+        wh = (await db.execute(select(Warehouse).limit(1))).scalar_one_or_none()
+    sup = (await db.execute(select(Supplier).where(Supplier.is_active == True).limit(1))).scalar_one_or_none()
+    if not wh or not sup:
+        raise bad_request("ERR_SETUP_INCOMPLETE", "Warehouse and active Supplier required")
+
+    rows = (
+        await db.execute(
+            select(SparePart, func.coalesce(func.sum(InventoryStock.stock_on_hand), 0).label("qty"))
+            .outerjoin(InventoryStock, InventoryStock.spare_part_id == SparePart.id)
+            .where(SparePart.is_active == True)
+            .group_by(SparePart.id)
+        )
+    ).all()
+    low_items = []
+    for sp, qty in rows:
+        q = Decimal(str(qty or 0))
+        if sp.min_stock_level > 0 and q <= sp.min_stock_level:
+            reorder_qty = max(Decimal("5.000"), (sp.min_stock_level * 2) - q)
+            low_items.append((sp, reorder_qty))
+    if not low_items:
+        return ok({"created": False, "message": "No parts below minimum stock threshold"})
+
+    po_no = await next_document_number(db, "PO")
+    total_amt = sum((round_usd(qty * sp.wac_cost_usd) for sp, qty in low_items), Decimal("0.0000"))
+    po = PurchaseOrder(
+        po_number=po_no,
+        supplier_id=sup.id,
+        warehouse_id=wh.id,
+        status="DRAFT",
+        total_amount_usd=total_amt,
+        notes="Auto-generated replenishment PO from low-stock alert queue (FR-093)",
+        created_by=current_user.id,
+    )
+    db.add(po)
+    await db.flush()
+    for sp, qty in low_items:
+        db.add(
+            PurchaseOrderItem(
+                purchase_order_id=po.id,
+                spare_part_id=sp.id,
+                ordered_qty=qty,
+                unit_cost_usd=sp.wac_cost_usd,
+                line_total_usd=round_usd(qty * sp.wac_cost_usd),
+            )
+        )
+    await db.commit()
+    return ok({"created": True, "po_id": str(po.id), "po_number": po_no, "items_count": len(low_items), "total_amount_usd": float(total_amt)})
+
+
+@router.get("/supplier-invoices")
+async def list_supplier_invoices(
+    current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(select(SupplierInvoice).options(selectinload(SupplierInvoice.supplier)).order_by(SupplierInvoice.invoice_date.desc()))
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "invoice_no": r.invoice_no,
+                "supplier_inv_no": r.supplier_inv_no,
+                "purchase_order_id": str(r.purchase_order_id) if r.purchase_order_id else None,
+                "supplier_id": str(r.supplier_id),
+                "supplier_name": r.supplier.company_name if r.supplier else "",
+                "invoice_date": r.invoice_date.isoformat(),
+                "due_date": r.due_date.isoformat(),
+                "amount_usd": float(r.amount_usd),
+                "paid_amount_usd": float(r.paid_amount_usd),
+                "status": r.status,
+                "tolerance_ok": r.tolerance_ok,
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.post("/supplier-invoices", status_code=201)
+async def create_supplier_invoice(
+    payload: SupplierInvoiceCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    # BR-PUR-03: Unique supplier_inv_no per supplier
+    dup = (
+        await db.execute(
+            select(SupplierInvoice).where(
+                SupplierInvoice.supplier_id == payload.supplier_id,
+                SupplierInvoice.supplier_inv_no == payload.supplier_inv_no.strip(),
+                SupplierInvoice.status != "CANCELLED",
+            )
+        )
+    ).scalar_one_or_none()
+    if dup:
+        raise conflict("DUPLICATE_SUPPLIER_INVOICE", f"Supplier invoice {payload.supplier_inv_no} already recorded")
+
+    tolerance_ok = True
+    if payload.purchase_order_id:
+        po = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id == payload.purchase_order_id))).scalar_one_or_none()
+        if not po:
+            raise not_found("Purchase Order")
+        diff = abs(payload.amount_usd - po.total_amount_usd)
+        tolerance_ok = diff <= max(Decimal("5.00"), po.total_amount_usd * Decimal("0.01"))
+
+    inv_no = await next_document_number(db, "SI")
+    si = SupplierInvoice(
+        invoice_no=inv_no,
+        supplier_inv_no=payload.supplier_inv_no.strip(),
+        purchase_order_id=payload.purchase_order_id,
+        supplier_id=payload.supplier_id,
+        invoice_date=payload.invoice_date or date.today(),
+        due_date=payload.due_date or date.today(),
+        amount_usd=payload.amount_usd,
+        status="POSTED" if tolerance_ok else "ON_HOLD",
+        tolerance_ok=tolerance_ok,
+        notes=payload.notes,
+        created_by=current_user.id,
+    )
+    db.add(si)
+    await db.commit()
+    return ok({"id": str(si.id), "invoice_no": inv_no, "status": si.status, "tolerance_ok": tolerance_ok})
+
+
+@router.post("/supplier-invoices/{si_id}/post")
+async def post_supplier_invoice(
+    si_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    si = (await db.execute(select(SupplierInvoice).where(SupplierInvoice.id == si_id))).scalar_one_or_none()
+    if not si:
+        raise not_found("Supplier Invoice")
+    si.status = "POSTED"
+    si.tolerance_ok = True
+    await db.commit()
+    return ok({"id": str(si.id), "status": si.status})
+
+
+@router.get("/purchase-orders/{po_id}/pdf")
+async def download_po_pdf(
+    po_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    po = (
+        await db.execute(
+            select(PurchaseOrder).options(selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.items)).where(PurchaseOrder.id == po_id)
+        )
+    ).scalar_one_or_none()
+    if not po:
+        raise not_found("Purchase Order")
+    parts_map = {sp.id: sp for sp in (await db.execute(select(SparePart))).scalars().all()}
+    settings = await get_system_settings(db)
+    rows = []
+    for it in po.items:
+        sp = parts_map.get(it.spare_part_id)
+        label = f"{sp.sku} - {sp.name_en}" if sp else str(it.spare_part_id)
+        rows.append([label, f"{float(it.ordered_qty):g}", f"${float(it.unit_cost_usd):,.2f}", f"${float(it.line_total_usd):,.2f}"])
+    pdf_bytes = render_document_pdf(
+        title="PURCHASE ORDER",
+        subtitle=po.po_number,
+        garage_name=settings.garage_name_en,
+        garage_info=f"{settings.address} | Tel: {settings.phone}",
+        meta_lines=[
+            ("Supplier", po.supplier.company_name if po.supplier else "-"),
+            ("Order Date", po.order_date.isoformat()),
+            ("Status", po.status),
+        ],
+        headers=["Part (SKU - Name)", "Ordered Qty", "Unit Cost", "Line Total"],
+        rows=rows,
+        totals=[
+            ("PO Total (USD)", f"${float(po.total_amount_usd):,.2f}"),
+            ("Paid (USD)", f"${float(po.paid_amount_usd):,.2f}"),
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{po.po_number}.pdf"'},
+    )
+
+
+@router.get("/purchase-returns")
+async def list_purchase_returns(
+    current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(PurchaseReturn, PurchaseOrder.po_number, SparePart.sku, SparePart.name_en)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseReturn.purchase_order_id)
+            .join(SparePart, SparePart.id == PurchaseReturn.spare_part_id)
+            .order_by(PurchaseReturn.created_at.desc())
+        )
+    ).all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "return_number": r.return_number,
+                "po_number": po_no,
+                "sku": sku,
+                "part_name": name_en,
+                "quantity": float(r.quantity),
+                "unit_cost_usd": float(r.unit_cost_usd),
+                "total_usd": float(r.quantity * r.unit_cost_usd),
+                "reason": r.reason,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r, po_no, sku, name_en in rows
+        ]
+    )
+
+
+@router.get("/supplier-payments")
+async def list_supplier_payments(
+    current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(SupplierPayment, Supplier.company_name, PurchaseOrder.po_number)
+            .join(Supplier, Supplier.id == SupplierPayment.supplier_id)
+            .join(PurchaseOrder, PurchaseOrder.id == SupplierPayment.purchase_order_id)
+            .order_by(SupplierPayment.payment_date.desc(), SupplierPayment.created_at.desc())
+        )
+    ).all()
+    return ok(
+        [
+            {
+                "id": str(sp.id),
+                "payment_ref": sp.payment_ref,
+                "supplier_name": sup_name,
+                "po_number": po_no,
+                "amount_usd": float(sp.amount_usd),
+                "payment_method": sp.payment_method,
+                "payment_date": sp.payment_date.isoformat(),
+                "notes": sp.notes,
+            }
+            for sp, sup_name, po_no in rows
+        ]
+    )

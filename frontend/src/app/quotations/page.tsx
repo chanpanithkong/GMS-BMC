@@ -1,11 +1,21 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, FileDown, CheckCircle2, Wrench } from "lucide-react";
+import { Plus, FileDown, CheckCircle2, Wrench, RefreshCw, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+
+interface QuotationItemRow {
+  item_type: string;
+  service_id?: string | null;
+  spare_part_id?: string | null;
+  description_en: string;
+  quantity: number;
+  unit_price_usd: number;
+  discount_usd: number;
+}
 
 interface QuotationRow {
   id: string;
@@ -17,6 +27,7 @@ interface QuotationRow {
   grand_total_usd: number;
   grand_total_khr: number;
   status: string;
+  items?: QuotationItemRow[];
   created_at: string;
 }
 interface VehicleOpt {
@@ -99,6 +110,37 @@ export default function QuotationsPage() {
     router.push("/work-orders");
   };
 
+  const reviseQuote = async (q: QuotationRow) => {
+    const newPriceStr = window.prompt(tr("Updated primary item unit price (USD):"), String(q.items?.[0]?.unit_price_usd ?? q.grand_total_usd));
+    if (!newPriceStr) return;
+    const baseItems = q.items && q.items.length > 0
+      ? q.items.map((it, i) => ({
+          item_type: it.item_type || "SERVICE",
+          service_id: it.service_id || null,
+          spare_part_id: it.spare_part_id || null,
+          description_en: it.description_en,
+          quantity: it.quantity || 1,
+          unit_price_usd: i === 0 ? Number(newPriceStr) : it.unit_price_usd,
+          discount_usd: it.discount_usd || 0,
+        }))
+      : [{ item_type: "SERVICE", description_en: "Revised Estimate", quantity: 1, unit_price_usd: Number(newPriceStr) }];
+    await apiFetch(`/quotations/${q.id}/revise`, {
+      method: "POST",
+      body: JSON.stringify({ items: baseItems, discount_usd: 0, notes: "Customer requested revision" }),
+    });
+    await load();
+  };
+
+  const rejectQuote = async (id: string) => {
+    const reason = window.prompt(tr("Rejection reason:"), "Customer declined estimate");
+    if (!reason) return;
+    await apiFetch(`/quotations/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ approved_by_name: "Customer", notes: reason }),
+    });
+    await load();
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -144,9 +186,17 @@ export default function QuotationsPage() {
                     <FileDown className="h-3.5 w-3.5" /> PDF
                   </Button>
                   {q.status === "SENT" && can("quotations", "update") && (
-                    <Button size="sm" variant="secondary" onClick={() => approveQuote(q.id)}>
-                      <CheckCircle2 className="h-3.5 w-3.5" /> {tr("Approve")}
-                    </Button>
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => approveQuote(q.id)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> {tr("Approve")}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => reviseQuote(q)}>
+                        <RefreshCw className="h-3.5 w-3.5" /> {tr("Revise")}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => rejectQuote(q.id)}>
+                        <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                      </Button>
+                    </>
                   )}
                   {q.status === "APPROVED" && can("work_orders", "create") && (
                     <Button size="sm" variant="primary" onClick={() => convertToWO(q.id)}>

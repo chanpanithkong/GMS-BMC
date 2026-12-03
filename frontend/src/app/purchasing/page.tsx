@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, PackagePlus } from "lucide-react";
+import { Plus, PackagePlus, FileDown, RotateCcw, Banknote, CheckCircle } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, formatUSD } from "@/lib/api";
+import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface PORow {
@@ -35,29 +35,81 @@ interface PartOpt {
   wac_cost_usd: number;
 }
 
+interface SupplierInvRow {
+  id: string;
+  invoice_no: string;
+  supplier_inv_no: string;
+  supplier_name: string;
+  invoice_date: string;
+  due_date: string;
+  amount_usd: number;
+  status: string;
+  tolerance_ok: boolean;
+}
+
+interface PurchaseReturnRow {
+  id: string;
+  return_number: string;
+  po_number: string;
+  sku: string;
+  part_name: string;
+  quantity: number;
+  total_usd: number;
+  reason: string;
+  created_at: string;
+}
+
+interface SupplierPaymentRow {
+  id: string;
+  payment_ref: string;
+  supplier_name: string;
+  po_number: string;
+  amount_usd: number;
+  payment_method: string;
+  payment_date: string;
+  notes?: string;
+}
+
 export default function PurchasingPage() {
   const { t, tr, can } = useAuth();
-  const [tab, setTab] = useState<"po" | "grn">("po");
+  const [tab, setTab] = useState<"po" | "grn" | "si" | "returns" | "payments">("po");
   const [pos, setPos] = useState<PORow[]>([]);
   const [grns, setGrns] = useState<GRNRow[]>([]);
+  const [supInvs, setSupInvs] = useState<SupplierInvRow[]>([]);
+  const [returns, setReturns] = useState<PurchaseReturnRow[]>([]);
+  const [supPays, setSupPays] = useState<SupplierPaymentRow[]>([]);
   const poPager = usePagination(pos);
   const grnPager = usePagination(grns);
+  const siPager = usePagination(supInvs);
+  const retPager = usePagination(returns);
+  const spayPager = usePagination(supPays);
   const [suppliers, setSuppliers] = useState<SupplierOpt[]>([]);
   const [parts, setParts] = useState<PartOpt[]>([]);
   const [poOpen, setPoOpen] = useState(false);
   const [grnTarget, setGrnTarget] = useState<PORow | null>(null);
+  const [payTarget, setPayTarget] = useState<PORow | null>(null);
+  const [retTarget, setRetTarget] = useState<PORow | null>(null);
+  const [payForm, setPayForm] = useState({ amount_usd: "", payment_method: "BANK_TRANSFER", notes: "" });
+  const [retForm, setRetForm] = useState({ part_id: "", quantity: "1", reason: "Damaged / Defective on arrival" });
+  const [err, setErr] = useState("");
   const [supInvNo, setSupInvNo] = useState("");
   const [poForm, setPoForm] = useState({ supplier_id: "", part_id: "", qty: "10", unit_cost_usd: "10.00" });
 
   const load = useCallback(async () => {
-    const [p, g, s, pt] = await Promise.all([
+    const [p, g, si, pr, sp, s, pt] = await Promise.all([
       apiFetch<PORow[]>("/purchase-orders"),
       apiFetch<GRNRow[]>("/grn"),
+      apiFetch<SupplierInvRow[]>("/supplier-invoices"),
+      apiFetch<PurchaseReturnRow[]>("/purchase-returns"),
+      apiFetch<SupplierPaymentRow[]>("/supplier-payments"),
       apiFetch<SupplierOpt[]>("/suppliers"),
       apiFetch<PartOpt[]>("/spare-parts"),
     ]);
     setPos(p);
     setGrns(g);
+    setSupInvs(si);
+    setReturns(pr);
+    setSupPays(sp);
     setSuppliers(s);
     setParts(pt);
   }, []);
@@ -98,6 +150,53 @@ export default function PurchasingPage() {
     await load();
   };
 
+  const handleSupplierPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payTarget) return;
+    setErr("");
+    try {
+      await apiFetch("/supplier-payments", {
+        method: "POST",
+        body: JSON.stringify({
+          po_id: payTarget.id,
+          amount_usd: Number(payForm.amount_usd),
+          payment_method: payForm.payment_method,
+          notes: payForm.notes,
+        }),
+      });
+      setPayTarget(null);
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Payment failed");
+    }
+  };
+
+  const handleReturnToSupplier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!retTarget || !retForm.part_id) return;
+    setErr("");
+    try {
+      await apiFetch("/purchase-returns", {
+        method: "POST",
+        body: JSON.stringify({
+          po_id: retTarget.id,
+          part_id: retForm.part_id,
+          quantity: Number(retForm.quantity),
+          reason: retForm.reason,
+        }),
+      });
+      setRetTarget(null);
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Purchase return failed");
+    }
+  };
+
+  const partLabel = (pid: string) => {
+    const p = parts.find((x) => x.id === pid);
+    return p ? `${p.sku} — ${p.name_en}` : pid;
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -105,19 +204,40 @@ export default function PurchasingPage() {
         subtitle="Purchase Orders (PO) & Goods Received Notes (GRN) with automated Weighted Average Cost (WAC)"
         action={
           can("purchasing", "create") && (
-            <Button variant="secondary" onClick={() => setPoOpen(true)}>
-              <Plus className="h-4 w-4" /> {tr("New Purchase Order")}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  const res = await apiFetch<{ created: boolean; po_number?: string; message?: string }>("/purchase-orders/generate-low-stock", { method: "POST" });
+                  alert(res.created ? `Generated draft PO ${res.po_number}` : (res.message || "No low-stock items"));
+                  await load();
+                }}
+              >
+                {tr("Generate PO (Low Stock)")}
+              </Button>
+              <Button variant="secondary" onClick={() => setPoOpen(true)}>
+                <Plus className="h-4 w-4" /> {tr("New Purchase Order")}
+              </Button>
+            </div>
           )
         }
       />
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === "po" ? "primary" : "outline"} onClick={() => setTab("po")}>
           Purchase Orders ({pos.length})
         </Button>
         <Button size="sm" variant={tab === "grn" ? "primary" : "outline"} onClick={() => setTab("grn")}>
           Goods Received Notes ({grns.length})
+        </Button>
+        <Button size="sm" variant={tab === "si" ? "primary" : "outline"} onClick={() => setTab("si")}>
+          {tr("Supplier Invoices")} ({supInvs.length})
+        </Button>
+        <Button size="sm" variant={tab === "returns" ? "primary" : "outline"} onClick={() => setTab("returns")}>
+          {tr("Purchase Returns")} ({returns.length})
+        </Button>
+        <Button size="sm" variant={tab === "payments" ? "primary" : "outline"} onClick={() => setTab("payments")}>
+          {tr("Supplier Payments")} ({supPays.length})
         </Button>
       </div>
 
@@ -130,6 +250,7 @@ export default function PurchasingPage() {
                 <th className="py-3 px-2">{tr("Supplier")}</th>
                 <th className="py-3 px-2">{tr("Order Date")}</th>
                 <th className="py-3 px-2">{tr("Total ($)")}</th>
+                <th className="py-3 px-2">{tr("Paid")}</th>
                 <th className="py-3 px-2">{tr("Status")}</th>
                 <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
@@ -141,11 +262,30 @@ export default function PurchasingPage() {
                   <td className="py-3 px-2">{p.supplier_name}</td>
                   <td className="py-3 px-2 text-xs">{p.order_date}</td>
                   <td className="py-3 px-2 font-semibold">{formatUSD(p.total_amount_usd)}</td>
+                  <td className="py-3 px-2 text-xs text-muted-foreground">{formatUSD(p.paid_amount_usd)}</td>
                   <td className="py-3 px-2"><Badge tone={statusTone(p.status)}>{p.status}</Badge></td>
-                  <td className="py-3 px-2 text-right">
+                  <td className="py-3 px-2 text-right space-x-1">
+                    <Button size="sm" variant="outline" onClick={() => downloadFile(`/purchase-orders/${p.id}/pdf`, `${p.po_number}.pdf`)}>
+                      <FileDown className="h-3.5 w-3.5" /> PDF
+                    </Button>
+                    {p.status === "DRAFT" && can("purchasing", "approve") && (
+                      <Button size="sm" variant="outline" onClick={async () => { await apiFetch(`/purchase-orders/${p.id}/approve`, { method: "POST" }); await load(); }}>
+                        <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> {tr("Approve")}
+                      </Button>
+                    )}
                     {["APPROVED", "PARTIAL_RECEIVED"].includes(p.status) && can("purchasing", "create") && (
                       <Button size="sm" variant="secondary" onClick={() => setGrnTarget(p)}>
                         <PackagePlus className="h-3.5 w-3.5" /> {tr("Receive GRN")}
+                      </Button>
+                    )}
+                    {p.paid_amount_usd < p.total_amount_usd && can("purchasing", "approve") && (
+                      <Button size="sm" variant="outline" onClick={() => { setErr(""); setPayTarget(p); setPayForm({ amount_usd: String(Math.max(0.01, p.total_amount_usd - p.paid_amount_usd)), payment_method: "BANK_TRANSFER", notes: "" }); }}>
+                        <Banknote className="h-3.5 w-3.5" /> {tr("Pay")}
+                      </Button>
+                    )}
+                    {["PARTIAL_RECEIVED", "RECEIVED"].includes(p.status) && can("purchasing", "create") && (
+                      <Button size="sm" variant="ghost" onClick={() => { setErr(""); setRetTarget(p); setRetForm({ part_id: p.items[0]?.spare_part_id || "", quantity: "1", reason: "Damaged / Defective on arrival" }); }}>
+                        <RotateCcw className="h-3.5 w-3.5 text-rose-600" />
                       </Button>
                     )}
                   </td>
@@ -153,7 +293,7 @@ export default function PurchasingPage() {
               ))}
             </tbody>
           </table>
-        ) : (
+        ) : tab === "grn" ? (
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
@@ -174,25 +314,100 @@ export default function PurchasingPage() {
               ))}
             </tbody>
           </table>
+        ) : tab === "si" ? (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">SI #</th>
+                <th className="py-3 px-2">Vendor Inv #</th>
+                <th className="py-3 px-2">Supplier</th>
+                <th className="py-3 px-2">Due Date</th>
+                <th className="py-3 px-2">Amount ($)</th>
+                <th className="py-3 px-2">Status</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {siPager.pagedItems.map((si) => (
+                <tr key={si.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{si.invoice_no}</td>
+                  <td className="py-3 px-2 font-mono text-xs">{si.supplier_inv_no}</td>
+                  <td className="py-3 px-2">{si.supplier_name}</td>
+                  <td className="py-3 px-2 text-xs">{si.due_date}</td>
+                  <td className="py-3 px-2 font-semibold">{formatUSD(si.amount_usd)}</td>
+                  <td className="py-3 px-2"><Badge tone={statusTone(si.status)}>{si.status}</Badge></td>
+                  <td className="py-3 px-2 text-right">
+                    {si.status === "ON_HOLD" && can("purchasing", "approve") && (
+                      <Button size="sm" variant="secondary" onClick={async () => { await apiFetch(`/supplier-invoices/${si.id}/post`, { method: "POST" }); await load(); }}>
+                        {tr("Post")}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : tab === "returns" ? (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("Return #")}</th>
+                <th className="py-3 px-2">{tr("PO #")}</th>
+                <th className="py-3 px-2">{tr("Spare Part")}</th>
+                <th className="py-3 px-2">{tr("Qty")}</th>
+                <th className="py-3 px-2">{tr("Total ($)")}</th>
+                <th className="py-3 px-2">{tr("Reason")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {retPager.pagedItems.map((r) => (
+                <tr key={r.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{r.return_number}</td>
+                  <td className="py-3 px-2 font-mono text-xs">{r.po_number}</td>
+                  <td className="py-3 px-2">{r.sku} — {r.part_name}</td>
+                  <td className="py-3 px-2 font-semibold">{r.quantity}</td>
+                  <td className="py-3 px-2">{formatUSD(r.total_usd)}</td>
+                  <td className="py-3 px-2 text-xs text-muted-foreground">{r.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">{tr("Ref #")}</th>
+                <th className="py-3 px-2">{tr("Supplier")}</th>
+                <th className="py-3 px-2">{tr("PO #")}</th>
+                <th className="py-3 px-2">{tr("Date")}</th>
+                <th className="py-3 px-2">{tr("Method")}</th>
+                <th className="py-3 px-2">{tr("Amount ($)")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {spayPager.pagedItems.map((sp) => (
+                <tr key={sp.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{sp.payment_ref}</td>
+                  <td className="py-3 px-2 font-medium">{sp.supplier_name}</td>
+                  <td className="py-3 px-2 font-mono text-xs">{sp.po_number}</td>
+                  <td className="py-3 px-2 text-xs">{sp.payment_date}</td>
+                  <td className="py-3 px-2"><Badge tone="blue">{sp.payment_method}</Badge></td>
+                  <td className="py-3 px-2 font-semibold text-emerald-700">{formatUSD(sp.amount_usd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
         {tab === "po" ? (
-          <PaginationBar
-            page={poPager.page}
-            totalPages={poPager.totalPages}
-            totalItems={poPager.totalItems}
-            pageSize={poPager.pageSize}
-            onPageChange={poPager.setPage}
-            onPageSizeChange={poPager.setPageSize}
-          />
+          <PaginationBar page={poPager.page} totalPages={poPager.totalPages} totalItems={poPager.totalItems} pageSize={poPager.pageSize} onPageChange={poPager.setPage} onPageSizeChange={poPager.setPageSize} />
+        ) : tab === "grn" ? (
+          <PaginationBar page={grnPager.page} totalPages={grnPager.totalPages} totalItems={grnPager.totalItems} pageSize={grnPager.pageSize} onPageChange={grnPager.setPage} onPageSizeChange={grnPager.setPageSize} />
+        ) : tab === "si" ? (
+          <PaginationBar page={siPager.page} totalPages={siPager.totalPages} totalItems={siPager.totalItems} pageSize={siPager.pageSize} onPageChange={siPager.setPage} onPageSizeChange={siPager.setPageSize} />
+        ) : tab === "returns" ? (
+          <PaginationBar page={retPager.page} totalPages={retPager.totalPages} totalItems={retPager.totalItems} pageSize={retPager.pageSize} onPageChange={retPager.setPage} onPageSizeChange={retPager.setPageSize} />
         ) : (
-          <PaginationBar
-            page={grnPager.page}
-            totalPages={grnPager.totalPages}
-            totalItems={grnPager.totalItems}
-            pageSize={grnPager.pageSize}
-            onPageChange={grnPager.setPage}
-            onPageSizeChange={grnPager.setPageSize}
-          />
+          <PaginationBar page={spayPager.page} totalPages={spayPager.totalPages} totalItems={spayPager.totalItems} pageSize={spayPager.pageSize} onPageChange={spayPager.setPage} onPageSizeChange={spayPager.setPageSize} />
         )}
       </Card>
 
@@ -233,6 +448,40 @@ export default function PurchasingPage() {
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setGrnTarget(null)}>Cancel</Button>
             <Button type="submit" variant="secondary">Confirm Stock Intake</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(payTarget)} onClose={() => setPayTarget(null)} title={`${tr("Supplier Payments")} — ${payTarget?.po_number}`}>
+        <form onSubmit={handleSupplierPay} className="space-y-3">
+          <Input type="number" step="0.01" placeholder="Amount ($)*" value={payForm.amount_usd} onChange={(e) => setPayForm({ ...payForm, amount_usd: e.target.value })} required />
+          <Select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })}>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="CASH_USD">Cash USD</option>
+            <option value="KHQR">KHQR</option>
+          </Select>
+          <Input placeholder={tr("Notes")} value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setPayTarget(null)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Record Payment")}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(retTarget)} onClose={() => setRetTarget(null)} title={`${tr("Return to Supplier")} — ${retTarget?.po_number}`}>
+        <form onSubmit={handleReturnToSupplier} className="space-y-3">
+          <Select value={retForm.part_id} onChange={(e) => setRetForm({ ...retForm, part_id: e.target.value })} required>
+            {(retTarget?.items || []).map((it) => (
+              <option key={it.spare_part_id} value={it.spare_part_id}>{partLabel(it.spare_part_id)}</option>
+            ))}
+          </Select>
+          <Input type="number" min="0.1" step="0.1" placeholder={tr("Qty")} value={retForm.quantity} onChange={(e) => setRetForm({ ...retForm, quantity: e.target.value })} required />
+          <Input placeholder={tr("Reason")} value={retForm.reason} onChange={(e) => setRetForm({ ...retForm, reason: e.target.value })} required />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRetTarget(null)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Submit Return")}</Button>
           </div>
         </form>
       </Modal>

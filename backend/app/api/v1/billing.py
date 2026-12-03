@@ -13,7 +13,7 @@ from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import bad_request, conflict, not_found, unprocessable
 from app.core.security import round_usd, to_khr
 from app.models.crm import Customer
-from app.models.finance import CashClosing, CreditNote, Invoice, InvoiceItem, Payment
+from app.models.finance import CashClosing, CreditNote, Invoice, InvoiceItem, Payment, Refund
 from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Warehouse
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
@@ -46,7 +46,17 @@ class PaymentCreateRequest(BaseModel):
     method: str = Field(..., pattern="^(CASH_USD|CASH_KHR|KHQR|BANK|CARD)$")
     amount_native: Decimal = Field(..., gt=0)
     currency: str = Field(..., pattern="^(USD|KHR)$")
+    tendered_amount: Optional[Decimal] = Field(default=None, ge=0)
     notes: Optional[str] = None
+
+
+class RefundCreateRequest(BaseModel):
+    invoice_id: uuid.UUID
+    payment_id: Optional[uuid.UUID] = None
+    amount_usd: Decimal = Field(..., gt=0)
+    method: str = Field(default="BANK", pattern="^(CASH_USD|CASH_KHR|KHQR|BANK|CARD)$")
+    currency: str = Field(default="USD", pattern="^(USD|KHR)$")
+    reason: str = Field(..., min_length=5)
 
 
 class CancelInvoiceRequest(BaseModel):
@@ -63,6 +73,10 @@ class CashClosingCreateRequest(BaseModel):
     counted_usd: Decimal = Field(..., ge=0)
     counted_khr: Decimal = Field(..., ge=0)
     notes: Optional[str] = None
+
+
+class VoidPaymentRequest(BaseModel):
+    reason: str = Field(..., min_length=5)
 
 
 @router.get("/invoices")
@@ -179,6 +193,7 @@ async def create_invoice(
     else:
         if not cust_id or not payload.items:
             raise unprocessable("ERR_VALIDATION_FAILED", "Provide either work_order_id or customer_id with counter items")
+        inv_no = await next_document_number(db, "INV")
         wh = (await db.execute(select(Warehouse).where(Warehouse.is_default == True))).scalar_one_or_none()
         for it in payload.items:
             unit_cost = Decimal("0.0000")
@@ -190,7 +205,7 @@ async def create_invoice(
                     if not stock or stock.stock_on_hand < it.quantity:
                         raise conflict("ERR_INSUFFICIENT_STOCK", f"Insufficient stock for counter sale of {sp.name_en}")
                     stock.stock_on_hand -= it.quantity
-                    db.add(InventoryLedger(warehouse_id=wh.id, spare_part_id=sp.id, txn_type="SALE_OUT", reference_no="COUNTER", qty_delta=-it.quantity, balance_after=stock.stock_on_hand, unit_cost_usd=sp.wac_cost_usd, created_by=current_user.id))
+                    db.add(InventoryLedger(warehouse_id=wh.id, spare_part_id=sp.id, txn_type="SALE_OUT", reference_no=inv_no, qty_delta=-it.quantity, balance_after=stock.stock_on_hand, unit_cost_usd=sp.wac_cost_usd, created_by=current_user.id))
             line_items.append((it.item_type, it.spare_part_id, it.description_en, None, it.quantity, unit_cost, it.unit_price_usd, it.is_taxable))
 
     cust = (await db.execute(select(Customer).where(Customer.id == cust_id))).scalar_one_or_none()
@@ -231,7 +246,8 @@ async def create_invoice(
             if not (payload.credit_override_approved and current_user.role_code in ("SUPER_ADMIN", "GARAGE_OWNER", "GENERAL_MANAGER")):
                 raise conflict("ERR_CREDIT_LIMIT_EXCEEDED", f"Corporate credit limit (${float(cust.credit_limit_usd):,.2f}) exceeded (BR-017)")
 
-    inv_no = await next_document_number(db, "INV")
+    if wo:
+        inv_no = await next_document_number(db, "INV")
     inv = Invoice(
         invoice_number=inv_no,
         work_order_id=wo.id if wo else None,
@@ -327,6 +343,14 @@ async def record_invoice_payment(
         raise bad_request("ERR_OVERPAYMENT", f"Payment (${float(usd_equiv):.2f}) exceeds remaining balance (${float(inv.balance_due_usd):.2f})")
 
     pay_no = await next_document_number(db, "PAY")
+    change_amt = (
+        max(Decimal("0.00"), (payload.tendered_amount - payload.amount_native).quantize(Decimal("0.01")))
+        if payload.tendered_amount is not None
+        else None
+    )
+    khr_expected = to_khr(usd_equiv, inv.exchange_rate_khr, 1) if payload.currency == "KHR" else Decimal("0.00")
+    rounding_diff = (payload.amount_native - khr_expected).quantize(Decimal("0.01")) if payload.currency == "KHR" else Decimal("0.00")
+
     pay = Payment(
         payment_no=pay_no,
         invoice_id=inv.id,
@@ -337,6 +361,9 @@ async def record_invoice_payment(
         amount_native=payload.amount_native,
         exchange_rate_khr=inv.exchange_rate_khr,
         amount_usd_equiv=usd_equiv,
+        tendered_amount=payload.tendered_amount,
+        change_amount=change_amt,
+        rounding_diff_khr=rounding_diff,
         notes=payload.notes,
         created_by=current_user.id,
     )
@@ -626,3 +653,168 @@ async def approve_cash_closing(
     c.approved_at = datetime.now(timezone.utc)
     await db.commit()
     return ok({"id": str(c.id), "status": c.status})
+
+
+@router.get("/payments/refunds")
+async def list_refunds(
+    current_user: CurrentUser = Depends(require_permission("payments", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(select(Refund).options(selectinload(Refund.customer), selectinload(Refund.invoice)).order_by(Refund.created_at.desc()))
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "refund_no": r.refund_no,
+                "invoice_id": str(r.invoice_id),
+                "invoice_number": r.invoice.invoice_number if r.invoice else "",
+                "customer_name": r.customer.name_en if r.customer else "",
+                "amount_usd": float(r.amount_usd),
+                "method": r.method,
+                "currency": r.currency,
+                "reason": r.reason,
+                "status": r.status,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.post("/payments/refunds", status_code=201)
+async def create_refund(
+    payload: RefundCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("payments", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    inv = (await db.execute(select(Invoice).where(Invoice.id == payload.invoice_id))).scalar_one_or_none()
+    if not inv:
+        raise not_found("Invoice")
+    prior_refunds = Decimal(
+        str(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(Refund.amount_usd), 0)).where(
+                        Refund.invoice_id == inv.id,
+                        Refund.status.in_(["APPROVED", "POSTED"]),
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+    )
+    max_refundable = inv.paid_amount_usd - prior_refunds
+    if payload.amount_usd > max_refundable:
+        raise bad_request("ERR_REFUND_EXCEEDS_PAID", f"Refund (${float(payload.amount_usd):.2f}) exceeds paid amount (${float(max_refundable):.2f})")
+
+    rfd_no = await next_document_number(db, "RFD", pad=4)
+    rfd = Refund(
+        refund_no=rfd_no,
+        payment_id=payload.payment_id,
+        invoice_id=inv.id,
+        customer_id=inv.customer_id,
+        amount_usd=payload.amount_usd,
+        method=payload.method,
+        currency=payload.currency,
+        reason=payload.reason,
+        status="DRAFT",
+        created_by=current_user.id,
+    )
+    db.add(rfd)
+    await db.commit()
+    return ok({"id": str(rfd.id), "refund_no": rfd_no, "status": rfd.status})
+
+
+@router.post("/payments/refunds/{refund_id}/approve")
+async def approve_refund(
+    refund_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("payments", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    rfd = (await db.execute(select(Refund).where(Refund.id == refund_id))).scalar_one_or_none()
+    if not rfd:
+        raise not_found("Refund")
+    if rfd.status != "DRAFT":
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Refund is {rfd.status}")
+    if rfd.created_by == current_user.id and current_user.role_code not in ("SUPER_ADMIN", "GARAGE_OWNER"):
+        raise conflict("ERR_SOD_VIOLATION", "Segregation of duties: refund creator cannot self-approve (Section 16.5)")
+    rfd.status = "APPROVED"
+    rfd.approved_by = current_user.id
+    rfd.approved_at = datetime.now(timezone.utc)
+    await db.commit()
+    return ok({"id": str(rfd.id), "status": rfd.status})
+
+
+@router.post("/payments/refunds/{refund_id}/post")
+async def post_refund(
+    refund_id: uuid.UUID,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("payments", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    rfd = (await db.execute(select(Refund).where(Refund.id == refund_id))).scalar_one_or_none()
+    if not rfd:
+        raise not_found("Refund")
+    if rfd.status != "APPROVED":
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", "Refund must be APPROVED before posting")
+    inv = (await db.execute(select(Invoice).where(Invoice.id == rfd.invoice_id))).scalar_one_or_none()
+    if inv:
+        inv.paid_amount_usd = max(Decimal("0.0000"), round_usd(inv.paid_amount_usd - rfd.amount_usd))
+        inv.balance_due_usd = round_usd(inv.grand_total_usd - inv.paid_amount_usd)
+        inv.status = "UNPAID" if inv.paid_amount_usd == 0 else ("PAID" if inv.balance_due_usd <= Decimal("0.01") else "PARTIAL")
+    rfd.status = "POSTED"
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="POST_REFUND",
+        entity_type="Refund",
+        entity_id=str(rfd.id),
+        new_values={"refund_no": rfd.refund_no, "amount_usd": str(rfd.amount_usd)},
+    )
+    await db.commit()
+    return ok({"id": str(rfd.id), "refund_no": rfd.refund_no, "status": rfd.status})
+
+
+@router.post("/payments/{payment_id}/void")
+async def void_payment(
+    payment_id: uuid.UUID,
+    payload: VoidPaymentRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("payments", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-105 / BR-BIL-03: Void an erroneous payment and reverse its effect on the invoice."""
+    pay = (await db.execute(select(Payment).where(Payment.id == payment_id))).scalar_one_or_none()
+    if not pay:
+        raise not_found("Payment")
+    if pay.is_voided:
+        raise bad_request("ERR_ALREADY_VOIDED", f"Payment {pay.payment_no} is already voided")
+
+    inv = (await db.execute(select(Invoice).where(Invoice.id == pay.invoice_id))).scalar_one_or_none()
+    if inv:
+        inv.paid_amount_usd = max(Decimal("0.0000"), round_usd(inv.paid_amount_usd - pay.amount_usd_equiv))
+        inv.balance_due_usd = round_usd(inv.grand_total_usd - inv.paid_amount_usd)
+        inv.status = "UNPAID" if inv.paid_amount_usd == 0 else ("PAID" if inv.balance_due_usd <= Decimal("0.01") else "PARTIAL")
+        inv.version += 1
+
+    pay.is_voided = True
+    pay.void_reason = payload.reason.strip()
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="VOID_PAYMENT",
+        entity_type="Payment",
+        entity_id=str(pay.id),
+        new_values={"payment_no": pay.payment_no, "amount_usd_equiv": str(pay.amount_usd_equiv)},
+        reason=pay.void_reason,
+    )
+    await db.commit()
+    return ok({"id": str(pay.id), "payment_no": pay.payment_no, "is_voided": True, "invoice_status": inv.status if inv else None})

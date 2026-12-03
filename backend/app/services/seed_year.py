@@ -729,6 +729,9 @@ async def seed_year_demo_data(db: AsyncSession) -> dict[str, int]:
         )
 
     await db.commit()
+    from app.services.seed_srs_v1 import seed_srs_v1_records
+
+    await seed_srs_v1_records(db)
     return {
         "status": 1,
         "active_days_seeded": active_days_count,

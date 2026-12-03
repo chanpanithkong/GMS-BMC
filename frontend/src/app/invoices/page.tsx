@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { FileDown, CreditCard, Ban } from "lucide-react";
+import { FileDown, CreditCard, Ban, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
@@ -19,16 +19,51 @@ interface InvoiceRow {
   created_at: string;
 }
 
+interface CustomerOpt {
+  id: string;
+  customer_code: string;
+  name_en: string;
+}
+
+interface PartOpt {
+  id: string;
+  sku: string;
+  name_en: string;
+  selling_price_usd: number;
+}
+
+interface CounterItem {
+  spare_part_id: string;
+  description_en: string;
+  quantity: number;
+  unit_price_usd: number;
+}
+
 export default function InvoicesPage() {
   const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<InvoiceRow[]>([]);
+  const [customers, setCustomers] = useState<CustomerOpt[]>([]);
+  const [parts, setParts] = useState<PartOpt[]>([]);
   const pager = usePagination(rows);
   const [payTarget, setPayTarget] = useState<InvoiceRow | null>(null);
-  const [payForm, setPayForm] = useState({ method: "CASH_USD", currency: "USD", amount_native: "" });
+  const [payForm, setPayForm] = useState({ method: "CASH_USD", currency: "USD", amount_native: "", tendered_amount: "" });
+  const [counterOpen, setCounterOpen] = useState(false);
+  const [counterCust, setCounterCust] = useState("");
+  const [counterPartId, setCounterPartId] = useState("");
+  const [counterQty, setCounterQty] = useState("1");
+  const [counterNotes, setCounterNotes] = useState("Counter Spare Parts Sale");
+  const [counterItems, setCounterItems] = useState<CounterItem[]>([]);
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
-    setRows(await apiFetch<InvoiceRow[]>("/invoices"));
+    const [invs, custs, pts] = await Promise.all([
+      apiFetch<InvoiceRow[]>("/invoices"),
+      apiFetch<CustomerOpt[]>("/customers"),
+      apiFetch<PartOpt[]>("/spare-parts"),
+    ]);
+    setRows(invs);
+    setCustomers(custs);
+    setParts(pts);
   }, []);
 
   useEffect(() => {
@@ -37,7 +72,12 @@ export default function InvoicesPage() {
 
   const openPayModal = (inv: InvoiceRow) => {
     setPayTarget(inv);
-    setPayForm({ method: "CASH_USD", currency: "USD", amount_native: String(inv.balance_due_usd) });
+    setPayForm({
+      method: "CASH_USD",
+      currency: "USD",
+      amount_native: String(inv.balance_due_usd),
+      tendered_amount: String(inv.balance_due_usd),
+    });
     setErr("");
   };
 
@@ -46,18 +86,66 @@ export default function InvoicesPage() {
     if (!payTarget) return;
     setErr("");
     try {
+      const tendered = payForm.tendered_amount.trim() ? Number(payForm.tendered_amount) : undefined;
       await apiFetch(`/invoices/${payTarget.id}/payments`, {
         method: "POST",
         body: JSON.stringify({
           method: payForm.method,
           currency: payForm.currency,
           amount_native: Number(payForm.amount_native),
+          tendered_amount: tendered,
         }),
       });
       setPayTarget(null);
       await load();
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Payment failed");
+    }
+  };
+
+  const addCounterItem = () => {
+    const pt = parts.find((p) => p.id === counterPartId);
+    const qty = Math.max(1, Number(counterQty) || 1);
+    if (!pt) return;
+    setCounterItems((prev) => [
+      ...prev,
+      {
+        spare_part_id: pt.id,
+        description_en: `${pt.sku} — ${pt.name_en}`,
+        quantity: qty,
+        unit_price_usd: pt.selling_price_usd,
+      },
+    ]);
+    setCounterPartId("");
+    setCounterQty("1");
+  };
+
+  const handleCounterCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!counterCust || counterItems.length === 0) return;
+    setErr("");
+    try {
+      await apiFetch("/invoices", {
+        method: "POST",
+        body: JSON.stringify({
+          customer_id: counterCust,
+          items: counterItems.map((it) => ({
+            item_type: "PART",
+            spare_part_id: it.spare_part_id,
+            description_en: it.description_en,
+            quantity: it.quantity,
+            unit_price_usd: it.unit_price_usd,
+            is_taxable: true,
+          })),
+          notes: counterNotes,
+        }),
+      });
+      setCounterOpen(false);
+      setCounterItems([]);
+      setCounterCust("");
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to create counter invoice");
     }
   };
 
@@ -76,6 +164,13 @@ export default function InvoicesPage() {
       <PageHeader
         title={t.nav.invoices}
         subtitle="Dual-currency USD & KHR tax invoices, partial/split payments, A4 & 80mm thermal receipts"
+        action={
+          can("invoices", "create") && (
+            <Button variant="secondary" onClick={() => { setErr(""); setCounterOpen(true); }}>
+              <ShoppingBag className="h-4 w-4" /> {tr("Counter Sale")}
+            </Button>
+          )
+        }
       />
 
       <Card className="p-4 overflow-x-auto">
@@ -105,6 +200,9 @@ export default function InvoicesPage() {
                 <td className="py-3 px-2 text-right space-x-1">
                   <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A4`, `${inv.invoice_number}-A4.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> A4
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A5`, `${inv.invoice_number}-A5.pdf`)}>
+                    A5
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=80MM`, `${inv.invoice_number}-80mm.pdf`)}>
                     80mm
@@ -150,7 +248,7 @@ export default function InvoicesPage() {
                     const m = e.target.value;
                     const cur = m === "CASH_KHR" ? "KHR" : "USD";
                     const amt = cur === "KHR" ? String(Math.round(payTarget.balance_due_usd * payTarget.exchange_rate_khr)) : String(payTarget.balance_due_usd);
-                    setPayForm({ method: m, currency: cur, amount_native: amt });
+                    setPayForm({ method: m, currency: cur, amount_native: amt, tendered_amount: amt });
                   }}
                 >
                   <option value="CASH_USD">Cash (USD)</option>
@@ -168,10 +266,23 @@ export default function InvoicesPage() {
                 </Select>
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Amount ({payForm.currency})*</label>
-              <Input type="number" step="0.01" value={payForm.amount_native} onChange={(e) => setPayForm({ ...payForm, amount_native: e.target.value })} required />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Amount ({payForm.currency})*</label>
+                <Input type="number" step="0.01" value={payForm.amount_native} onChange={(e) => setPayForm({ ...payForm, amount_native: e.target.value })} required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Tendered")} ({payForm.currency})</label>
+                <Input type="number" step="0.01" value={payForm.tendered_amount} onChange={(e) => setPayForm({ ...payForm, tendered_amount: e.target.value })} placeholder={payForm.amount_native} />
+              </div>
             </div>
+            {payForm.tendered_amount && Number(payForm.tendered_amount) > Number(payForm.amount_native || 0) && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                {tr("Change Due")}: {payForm.currency === "KHR"
+                  ? formatKHRDirect(Number(payForm.tendered_amount) - Number(payForm.amount_native || 0))
+                  : formatUSD(Number(payForm.tendered_amount) - Number(payForm.amount_native || 0))}
+              </div>
+            )}
             {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setPayTarget(null)}>Cancel</Button>
@@ -179,6 +290,68 @@ export default function InvoicesPage() {
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal open={counterOpen} onClose={() => setCounterOpen(false)} title={tr("Counter Sale")} maxWidth="max-w-2xl">
+        <form onSubmit={handleCounterCreate} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Customer")}*</label>
+            <Select value={counterCust} onChange={(e) => setCounterCust(e.target.value)} required>
+              <option value="">{tr("Select customer...")}</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{c.customer_code} — {c.name_en}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="grid grid-cols-12 gap-2 items-end">
+            <div className="col-span-7">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Spare Part")}</label>
+              <Select value={counterPartId} onChange={(e) => setCounterPartId(e.target.value)}>
+                <option value="">{tr("Choose part...")}</option>
+                {parts.map((p) => (
+                  <option key={p.id} value={p.id}>{p.sku} — {p.name_en} ({formatUSD(p.selling_price_usd)})</option>
+                ))}
+              </Select>
+            </div>
+            <div className="col-span-2">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Qty")}</label>
+              <Input type="number" min="1" step="1" value={counterQty} onChange={(e) => setCounterQty(e.target.value)} />
+            </div>
+            <div className="col-span-3">
+              <Button type="button" variant="outline" className="w-full" onClick={addCounterItem} disabled={!counterPartId}>
+                <Plus className="h-3.5 w-3.5" /> {tr("Add")}
+              </Button>
+            </div>
+          </div>
+          {counterItems.length > 0 && (
+            <div className="rounded-lg border border-border divide-y divide-border text-xs">
+              {counterItems.map((it, idx) => (
+                <div key={idx} className="flex items-center justify-between px-3 py-2">
+                  <div>
+                    <span className="font-medium">{it.description_en}</span>
+                    <span className="ml-2 text-muted-foreground">x{it.quantity}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-semibold">{formatUSD(it.quantity * it.unit_price_usd)}</span>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setCounterItems((prev) => prev.filter((_, i) => i !== idx))}>
+                      <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              <div className="flex justify-between bg-muted/30 px-3 py-2 font-bold">
+                <span>{tr("Subtotal")}</span>
+                <span>{formatUSD(counterItems.reduce((acc, x) => acc + x.quantity * x.unit_price_usd, 0))}</span>
+              </div>
+            </div>
+          )}
+          <Input placeholder={tr("Notes")} value={counterNotes} onChange={(e) => setCounterNotes(e.target.value)} />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCounterOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary" disabled={!counterCust || counterItems.length === 0}>{tr("Create Invoice")}</Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

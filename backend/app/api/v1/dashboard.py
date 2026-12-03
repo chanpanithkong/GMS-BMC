@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.deps import CurrentUser, require_permission
@@ -12,6 +13,7 @@ from app.core.security import to_khr
 from app.models.crm import Appointment, Customer, Vehicle
 from app.models.finance import Expense, Invoice, InvoiceItem, Payment
 from app.models.inventory import InventoryStock, SparePart
+from app.models.warranty import Warranty
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
 from app.services.common import get_system_settings
@@ -23,6 +25,8 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 async def get_dashboard_summary(
     branch_id: Optional[uuid.UUID] = None,
     period: str = "mtd",
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     current_user: CurrentUser = Depends(require_permission("dashboard", "view")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -31,9 +35,23 @@ async def get_dashboard_summary(
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     today_end = today_start + timedelta(days=1)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    if period == "custom" and start_date and end_date:
+        period_start = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+        period_end = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    elif period == "today":
+        period_start, period_end = today_start, today_end
+    elif period in ("7d", "week"):
+        period_start, period_end = today_start - timedelta(days=6), today_end
+    elif period == "ytd":
+        period_start, period_end = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0), today_end
+    else:
+        period_start, period_end = month_start, today_end
 
     total_customers = (await db.execute(select(func.count(Customer.id)).where(Customer.is_active == True))).scalar() or 0
     total_vehicles = (await db.execute(select(func.count(Vehicle.id)))).scalar() or 0
+    total_work_orders = (await db.execute(select(func.count(WorkOrder.id)))).scalar() or 0
     todays_appointments = (
         await db.execute(
             select(func.count(Appointment.id)).where(
@@ -46,25 +64,16 @@ async def get_dashboard_summary(
 
     under_repair_count = (
         await db.execute(
-            select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["IN_PROGRESS", "WAITING_FOR_PARTS"]))
+            select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["APPROVED", "IN_PROGRESS", "WAITING_FOR_PARTS", "QUALITY_INSPECTION"]))
         )
     ).scalar() or 0
-
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    if period == "today":
-        period_start = today_start
-    elif period == "7d":
-        period_start = today_start - timedelta(days=6)
-    elif period == "ytd":
-        period_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-    else:
-        period_start = month_start
 
     completed_wo_mtd = (
         await db.execute(
             select(func.count(WorkOrder.id)).where(
                 WorkOrder.status.in_(["COMPLETED", "QUALITY_INSPECTION", "READY_FOR_PICKUP", "DELIVERED"]),
                 WorkOrder.created_at >= period_start,
+                WorkOrder.created_at < period_end,
             )
         )
     ).scalar() or 0
@@ -75,15 +84,20 @@ async def get_dashboard_summary(
         )
     ).scalar() or 0
 
-    # Financial KPIs (role-scoped per FR-005)
+    # Financial KPIs (role-scoped per FR-005 / FR-003)
     hide_financials = current_user.role_code in {"RECEPTIONIST", "MECHANIC"}
     mtd_revenue_usd = Decimal("0.00")
     outstanding_receivables_usd = Decimal("0.00")
+    period_expenses_usd = Decimal("0.00")
+    period_collections_usd = Decimal("0.00")
+    net_profit_usd = Decimal("0.00")
+
     if not hide_financials:
         rev_res = await db.execute(
             select(func.coalesce(func.sum(Invoice.grand_total_usd), 0)).where(
                 Invoice.status != "CANCELLED",
                 Invoice.created_at >= period_start,
+                Invoice.created_at < period_end,
             )
         )
         mtd_revenue_usd = Decimal(str(rev_res.scalar() or 0))
@@ -93,6 +107,33 @@ async def get_dashboard_summary(
             )
         )
         outstanding_receivables_usd = Decimal(str(rec_res.scalar() or 0))
+        exp_res = await db.execute(
+            select(func.coalesce(func.sum(Expense.amount_usd), 0)).where(
+                Expense.expense_date >= period_start.date(),
+                Expense.expense_date < period_end.date(),
+            )
+        )
+        period_expenses_usd = Decimal(str(exp_res.scalar() or 0))
+        col_res = await db.execute(
+            select(func.coalesce(func.sum(Payment.amount_usd_equiv), 0)).where(
+                Payment.is_voided == False,
+                Payment.paid_at >= period_start,
+                Payment.paid_at < period_end,
+            )
+        )
+        period_collections_usd = Decimal(str(col_res.scalar() or 0))
+        cogs_res = await db.execute(
+            select(func.coalesce(func.sum(InvoiceItem.unit_cost_usd * InvoiceItem.quantity), 0))
+            .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+            .where(
+                InvoiceItem.item_type == "PART",
+                Invoice.status != "CANCELLED",
+                Invoice.created_at >= period_start,
+                Invoice.created_at < period_end,
+            )
+        )
+        parts_cogs = Decimal(str(cogs_res.scalar() or 0))
+        net_profit_usd = mtd_revenue_usd - parts_cogs - period_expenses_usd
 
     # Low stock items (FR-004)
     stock_stmt = (
@@ -105,7 +146,7 @@ async def get_dashboard_summary(
     low_stock_items = []
     for sp, qty in stock_rows:
         q = Decimal(str(qty or 0))
-        if q <= sp.min_stock_level:
+        if sp.min_stock_level > 0 and q <= sp.min_stock_level:
             low_stock_items.append(
                 {
                     "spare_part_id": str(sp.id),
@@ -119,7 +160,65 @@ async def get_dashboard_summary(
                 }
             )
 
-    # Recent transactions (10 latest invoices/payments)
+    # Expiring warranties in 30 days (FR-007)
+    today_d = date.today()
+    exp_war_rows = (
+        await db.execute(
+            select(Warranty)
+            .options(selectinload(Warranty.vehicle))
+            .where(Warranty.status == "ACTIVE", Warranty.end_date >= today_d, Warranty.end_date <= today_d + timedelta(days=30))
+            .order_by(Warranty.end_date.asc())
+            .limit(8)
+        )
+    ).scalars().all()
+    expiring_warranties = [
+        {
+            "id": str(w.id),
+            "warranty_no": w.warranty_no,
+            "license_plate": w.vehicle.license_plate if w.vehicle else "",
+            "end_date": w.end_date.isoformat(),
+        }
+        for w in exp_war_rows
+    ]
+
+    # Top vehicles (FR-005) & Status Distribution (FR-004) & Recent WOs (FR-006)
+    all_wos = (
+        await db.execute(
+            select(WorkOrder)
+            .options(selectinload(WorkOrder.vehicle), selectinload(WorkOrder.customer))
+            .order_by(WorkOrder.updated_at.desc())
+        )
+    ).scalars().all()
+    status_counts: dict[str, int] = {}
+    veh_counts: dict[str, dict] = {}
+    for w in all_wos:
+        status_counts[w.status] = status_counts.get(w.status, 0) + 1
+        if w.vehicle:
+            k = str(w.vehicle_id)
+            if k not in veh_counts:
+                veh_counts[k] = {
+                    "vehicle_id": k,
+                    "license_plate": w.vehicle.license_plate,
+                    "vehicle_label": f"{w.vehicle.make} {w.vehicle.model}",
+                    "customer_name": w.customer.name_en if w.customer else "",
+                    "visits": 0,
+                }
+            veh_counts[k]["visits"] += 1
+    top_vehicles = sorted(veh_counts.values(), key=lambda x: x["visits"], reverse=True)[:5]
+    status_distribution = [{"status": k, "count": v} for k, v in status_counts.items()]
+    recent_work_orders = [
+        {
+            "id": str(w.id),
+            "wo_number": w.wo_number,
+            "license_plate": w.vehicle.license_plate if w.vehicle else "",
+            "customer_name": w.customer.name_en if w.customer else "",
+            "status": w.status,
+            "bay_number": w.bay_number,
+        }
+        for w in all_wos[:8]
+    ]
+
+    # Recent transactions (10 latest payments)
     recent_transactions = []
     if not hide_financials:
         pay_res = await db.execute(select(Payment).order_by(Payment.paid_at.desc()).limit(10))
@@ -137,28 +236,45 @@ async def get_dashboard_summary(
                 }
             )
 
-    # Monthly revenue vs expense chart (last 6-12 months)
+    # Revenue vs expense chart: daily when range <= 31 days (FR-004), 12 monthly buckets otherwise
     revenue_chart = []
     category_mix = []
     if not hide_financials:
         invs = (await db.execute(select(Invoice).where(Invoice.status != "CANCELLED"))).scalars().all()
         exps = (await db.execute(select(Expense))).scalars().all()
-        month_buckets: dict[str, dict[str, float]] = {}
-        cur_ym = now.year * 12 + (now.month - 1)
-        for i in range(11, -1, -1):
-            ym = cur_ym - i
-            yr, mo = divmod(ym, 12)
-            m_dt = f"{yr:04d}-{mo + 1:02d}"
-            month_buckets[m_dt] = {"month": m_dt, "revenue": 0.0, "expense": 0.0}
-        for inv in invs:
-            mk = inv.created_at.strftime("%Y-%m")
-            if mk in month_buckets:
-                month_buckets[mk]["revenue"] += float(inv.grand_total_usd)
-        for ex in exps:
-            mk = ex.expense_date.strftime("%Y-%m")
-            if mk in month_buckets:
-                month_buckets[mk]["expense"] += float(ex.amount_usd)
-        revenue_chart = list(month_buckets.values())
+        range_days = (period_end.date() - period_start.date()).days
+        if range_days <= 31 and period in ("today", "7d", "week", "custom"):
+            day_buckets: dict[str, dict[str, float]] = {}
+            span = max(1, min(31, range_days))
+            for i in range(span):
+                dk = (period_start.date() + timedelta(days=i)).isoformat()
+                day_buckets[dk] = {"month": dk[5:], "revenue": 0.0, "expense": 0.0}
+            for inv in invs:
+                dk = inv.created_at.strftime("%Y-%m-%d")
+                if dk in day_buckets:
+                    day_buckets[dk]["revenue"] += float(inv.grand_total_usd)
+            for ex in exps:
+                dk = ex.expense_date.isoformat()
+                if dk in day_buckets:
+                    day_buckets[dk]["expense"] += float(ex.amount_usd)
+            revenue_chart = list(day_buckets.values())
+        else:
+            month_buckets: dict[str, dict[str, float]] = {}
+            cur_ym = now.year * 12 + (now.month - 1)
+            for i in range(11, -1, -1):
+                ym = cur_ym - i
+                yr, mo = divmod(ym, 12)
+                m_dt = f"{yr:04d}-{mo + 1:02d}"
+                month_buckets[m_dt] = {"month": m_dt, "revenue": 0.0, "expense": 0.0}
+            for inv in invs:
+                mk = inv.created_at.strftime("%Y-%m")
+                if mk in month_buckets:
+                    month_buckets[mk]["revenue"] += float(inv.grand_total_usd)
+            for ex in exps:
+                mk = ex.expense_date.strftime("%Y-%m")
+                if mk in month_buckets:
+                    month_buckets[mk]["expense"] += float(ex.amount_usd)
+            revenue_chart = list(month_buckets.values())
 
         item_rows = (await db.execute(select(InvoiceItem))).scalars().all()
         svc_total = sum(float(it.line_total_usd) for it in item_rows if it.item_type == "SERVICE")
@@ -175,6 +291,7 @@ async def get_dashboard_summary(
             "kpis": {
                 "total_active_customers": total_customers,
                 "total_registered_vehicles": total_vehicles,
+                "total_work_orders": total_work_orders,
                 "todays_appointments": todays_appointments,
                 "vehicles_under_repair": under_repair_count,
                 "completed_work_orders_mtd": completed_wo_mtd,
@@ -182,12 +299,20 @@ async def get_dashboard_summary(
                 "mtd_revenue_usd": None if hide_financials else float(round(mtd_revenue_usd, 2)),
                 "mtd_revenue_khr": None if hide_financials else float(to_khr(mtd_revenue_usd, rate)),
                 "outstanding_receivables_usd": None if hide_financials else float(round(outstanding_receivables_usd, 2)),
+                "period_expenses_usd": None if hide_financials else float(round(period_expenses_usd, 2)),
+                "period_collections_usd": None if hide_financials else float(round(period_collections_usd, 2)),
+                "net_profit_usd": None if hide_financials else float(round(net_profit_usd, 2)),
                 "low_stock_alert_count": len(low_stock_items),
+                "expiring_warranties_count": len(expiring_warranties),
                 "exchange_rate_khr": float(rate),
             },
             "revenue_chart": revenue_chart,
             "category_mix": category_mix,
+            "status_distribution": status_distribution,
+            "top_vehicles": top_vehicles,
+            "recent_work_orders": recent_work_orders,
             "low_stock_alerts": low_stock_items,
+            "expiring_warranties": expiring_warranties,
             "recent_transactions": recent_transactions,
             "role_scoped_restricted": hide_financials,
         }

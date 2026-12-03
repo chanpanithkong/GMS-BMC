@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, Pencil, Power } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -37,6 +37,7 @@ export default function ServicesPage() {
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     service_code: "",
     category: "General Maintenance",
@@ -57,18 +58,53 @@ export default function ServicesPage() {
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch("/services", {
-      method: "POST",
-      body: JSON.stringify({
-        ...form,
-        estimated_hours: Number(form.estimated_hours),
-        standard_price_usd: Number(form.standard_price_usd),
-      }),
-    });
+    if (editingId) {
+      await apiFetch(`/services/${editingId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          category: form.category,
+          name_en: form.name_en,
+          name_km: form.name_km || undefined,
+          estimated_hours: Number(form.estimated_hours),
+          standard_price_usd: Number(form.standard_price_usd),
+        }),
+      });
+    } else {
+      await apiFetch("/services", {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          estimated_hours: Number(form.estimated_hours),
+          standard_price_usd: Number(form.standard_price_usd),
+        }),
+      });
+    }
     setOpen(false);
+    setEditingId(null);
     await load();
+  };
+
+  const toggleActive = async (s: ServiceRow) => {
+    await apiFetch(`/services/${s.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: !s.is_active }),
+    });
+    await load();
+  };
+
+  const openEdit = (s: ServiceRow) => {
+    setEditingId(s.id);
+    setForm({
+      service_code: s.service_code,
+      category: s.category,
+      name_en: s.name_en,
+      name_km: s.name_km || "",
+      estimated_hours: String(s.estimated_hours),
+      standard_price_usd: String(s.standard_price_usd),
+    });
+    setOpen(true);
   };
 
   return (
@@ -78,7 +114,21 @@ export default function ServicesPage() {
         subtitle="Standardized labor operations, flat-rate hours & default spare part kits (BOM)"
         action={
           can("services", "create") && (
-            <Button variant="secondary" onClick={() => setOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingId(null);
+                setForm({
+                  service_code: "",
+                  category: "General Maintenance",
+                  name_en: "",
+                  name_km: "",
+                  estimated_hours: "1.0",
+                  standard_price_usd: "25.00",
+                });
+                setOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" /> {tr("Add Service Operation")}
             </Button>
           )
@@ -106,6 +156,8 @@ export default function ServicesPage() {
               <th className="py-3 px-2">{tr("Est. Hours")}</th>
               <th className="py-3 px-2">{tr("Flat Rate ($)")}</th>
               <th className="py-3 px-2">{tr("BOM Parts")}</th>
+              <th className="py-3 px-2">{tr("Status")}</th>
+              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -120,6 +172,19 @@ export default function ServicesPage() {
                 <td className="py-3 px-2">{s.estimated_hours} hrs</td>
                 <td className="py-3 px-2 font-semibold">{formatUSD(s.standard_price_usd)}</td>
                 <td className="py-3 px-2">{s.default_parts_bom.length} items</td>
+                <td className="py-3 px-2"><Badge tone={s.is_active ? "emerald" : "rose"}>{s.is_active ? tr("Active") : tr("Disabled")}</Badge></td>
+                <td className="py-3 px-2 text-right space-x-1">
+                  {can("services", "update") && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => toggleActive(s)} title={s.is_active ? tr("Disable") : tr("Enable")}>
+                        <Power className="h-3.5 w-3.5" />
+                      </Button>
+                    </>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -134,12 +199,12 @@ export default function ServicesPage() {
         />
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Create Service Catalog Item">
-        <form onSubmit={handleCreate} className="space-y-3">
+      <Modal open={open} onClose={() => setOpen(false)} title={editingId ? tr("Edit Service Operation") : "Create Service Catalog Item"}>
+        <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Code*</label>
-              <Input value={form.service_code} onChange={(e) => setForm({ ...form, service_code: e.target.value })} placeholder="SRV-ENG-01" required />
+              <Input value={form.service_code} onChange={(e) => setForm({ ...form, service_code: e.target.value })} placeholder="SRV-ENG-01" disabled={Boolean(editingId)} required />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>

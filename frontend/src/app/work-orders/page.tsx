@@ -1,11 +1,20 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, Wrench, CheckCircle2, Receipt, PackageCheck } from "lucide-react";
+import { Plus, Search, Wrench, CheckCircle2, XCircle, Receipt, PackageCheck, FileDown, ExternalLink, ShieldAlert, MessageSquare } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, formatUSD } from "@/lib/api";
+import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+
+interface WOEvent {
+  id: string;
+  actor_name: string;
+  event_type: string;
+  message: string;
+  is_customer_visible: boolean;
+  created_at: string;
+}
 
 interface WODetail {
   id: string;
@@ -19,6 +28,8 @@ interface WODetail {
   customer_complaints: string;
   status: string;
   is_financially_locked: boolean;
+  credit_authorized?: boolean;
+  progress_token?: string | null;
   qc_passed_by?: string | null;
   total_usd: number;
   services: {
@@ -90,6 +101,13 @@ export default function WorkOrdersPage() {
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<WODetail | null>(null);
+  const [events, setEvents] = useState<WOEvent[]>([]);
+  const [eventType, setEventType] = useState("NOTE");
+  const [eventMsg, setEventMsg] = useState("");
+  const [eventVisible, setEventVisible] = useState(true);
+  const [addSrvId, setAddSrvId] = useState("");
+  const [addPtId, setAddPtId] = useState("");
+  const [addPtQty, setAddPtQty] = useState("1");
   const [err, setErr] = useState("");
 
   const [form, setForm] = useState({
@@ -195,10 +213,94 @@ export default function WorkOrdersPage() {
     }
   };
 
-  const qcSignOff = async (woId: string) => {
+  const loadEvents = useCallback(async (woId: string) => {
+    setEvents(await apiFetch<WOEvent[]>(`/work-orders/${woId}/events`));
+  }, []);
+
+  useEffect(() => {
+    if (selected?.id) loadEvents(selected.id);
+    else setEvents([]);
+  }, [selected?.id, loadEvents]);
+
+  const qcSignOff = async (woId: string, passed: boolean = true) => {
+    let notes: string | undefined;
+    if (!passed) {
+      const r = window.prompt(tr("QC failure reason:"), "Requires rework");
+      if (!r) return;
+      notes = r;
+    }
     await apiFetch(`/work-orders/${woId}/qc-signoff`, {
       method: "POST",
-      body: JSON.stringify({ qc_checklist: { road_test: "PASS", safety: "PASS" }, passed: true }),
+      body: JSON.stringify({ qc_checklist: { road_test: passed ? "PASS" : "FAIL", safety: passed ? "PASS" : "FAIL" }, notes, passed }),
+    });
+    await load();
+  };
+
+  const authorizeCredit = async (woId: string) => {
+    const reason = window.prompt(tr("Credit delivery authorization reason:"), "Approved fleet / trusted customer");
+    if (!reason) return;
+    await apiFetch(`/work-orders/${woId}/authorize-credit`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+    await load();
+    await loadEvents(woId);
+  };
+
+  const postEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !eventMsg.trim()) return;
+    await apiFetch(`/work-orders/${selected.id}/events`, {
+      method: "POST",
+      body: JSON.stringify({ event_type: eventType, message: eventMsg.trim(), is_customer_visible: eventVisible }),
+    });
+    setEventMsg("");
+    await loadEvents(selected.id);
+  };
+
+  const addWoService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !addSrvId) return;
+    const srv = services.find((s) => s.id === addSrvId);
+    if (!srv) return;
+    await apiFetch(`/work-orders/${selected.id}/services`, {
+      method: "POST",
+      body: JSON.stringify({
+        service_id: srv.id,
+        description_en: srv.name_en,
+        estimated_hours: srv.estimated_hours,
+        unit_price_usd: srv.standard_price_usd,
+      }),
+    });
+    setAddSrvId("");
+    await load();
+  };
+
+  const addWoPart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !addPtId) return;
+    const pt = parts.find((p) => p.id === addPtId);
+    if (!pt) return;
+    await apiFetch(`/work-orders/${selected.id}/parts`, {
+      method: "POST",
+      body: JSON.stringify({
+        spare_part_id: pt.id,
+        description_en: pt.name_en,
+        requested_qty: Number(addPtQty || 1),
+        unit_price_usd: pt.selling_price_usd,
+      }),
+    });
+    setAddPtId("");
+    setAddPtQty("1");
+    await load();
+  };
+
+  const approveSupplemental = async (woId: string) => {
+    const name = window.prompt(tr("Approving customer name:"), selected?.customer_name || "Customer");
+    if (!name) return;
+    await apiFetch(`/work-orders/${woId}/supplemental/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved_by_name: name }),
     });
     await load();
   };
@@ -376,6 +478,7 @@ export default function WorkOrdersPage() {
               <div className="flex items-center gap-2">
                 <Badge tone={statusTone(selected.status)}>{selected.status}</Badge>
                 {selected.is_financially_locked && <Badge tone="rose">LOCKED</Badge>}
+                {selected.credit_authorized && <Badge tone="emerald">{tr("Credit Authorized")}</Badge>}
               </div>
             </div>
 
@@ -387,8 +490,18 @@ export default function WorkOrdersPage() {
                 <Button size="sm" variant="secondary" onClick={() => transitionStatus(selected.id, "IN_PROGRESS")}>Start Repair</Button>
               )}
               {["COMPLETED", "QUALITY_INSPECTION", "IN_PROGRESS"].includes(selected.status) && !selected.qc_passed_by && can("work_orders", "approve") && (
-                <Button size="sm" variant="secondary" onClick={() => qcSignOff(selected.id)}>
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Supervisor QC Sign-Off
+                <>
+                  <Button size="sm" variant="secondary" onClick={() => qcSignOff(selected.id, true)}>
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Supervisor QC Sign-Off
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => qcSignOff(selected.id, false)}>
+                    <XCircle className="h-3.5 w-3.5 text-rose-600" /> {tr("Fail QC")}
+                  </Button>
+                </>
+              )}
+              {!selected.credit_authorized && can("work_orders", "approve") && (
+                <Button size="sm" variant="outline" onClick={() => authorizeCredit(selected.id)}>
+                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600" /> {tr("Authorize Credit")}
                 </Button>
               )}
               {selected.status === "READY_FOR_PICKUP" && !selected.is_financially_locked && can("invoices", "create") && (
@@ -401,10 +514,41 @@ export default function WorkOrdersPage() {
                   Mark Delivered
                 </Button>
               )}
+              <Button size="sm" variant="outline" onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=job_card`, `${selected.wo_number}-job-card.pdf`)}>
+                <FileDown className="h-3.5 w-3.5" /> {tr("Job Card PDF")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=customer`, `${selected.wo_number}-customer.pdf`)}>
+                <FileDown className="h-3.5 w-3.5" /> {tr("Customer Copy PDF")}
+              </Button>
+              {(selected.services.some((s) => s.is_supplemental && !s.supplemental_approved) ||
+                selected.parts.some((p) => p.is_supplemental && !p.supplemental_approved)) &&
+                can("work_orders", "update") && (
+                  <Button size="sm" variant="secondary" onClick={() => approveSupplemental(selected.id)}>
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {tr("Approve Supplemental")}
+                  </Button>
+                )}
+              {selected.progress_token && (
+                <a href={`/p/${selected.progress_token}`} target="_blank" rel="noreferrer">
+                  <Button size="sm" variant="ghost">
+                    <ExternalLink className="h-3.5 w-3.5" /> {tr("Customer Progress Link")}
+                  </Button>
+                </a>
+              )}
             </div>
 
             <div>
               <h4 className="mb-2 font-semibold text-foreground">Labor Services ({selected.services.length})</h4>
+              {!selected.is_financially_locked && can("work_orders", "update") && (
+                <form onSubmit={addWoService} className="mb-2 flex gap-2">
+                  <Select className="flex-1" value={addSrvId} onChange={(e) => setAddSrvId(e.target.value)}>
+                    <option value="">+ {tr("Add Labor Service...")}</option>
+                    {services.map((s) => (
+                      <option key={s.id} value={s.id}>{s.service_code} — {s.name_en} ({formatUSD(s.standard_price_usd)})</option>
+                    ))}
+                  </Select>
+                  <Button type="submit" size="sm" variant="outline" disabled={!addSrvId}>{tr("Add")}</Button>
+                </form>
+              )}
               <div className="space-y-1.5">
                 {selected.services.map((s) => (
                   <div key={s.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
@@ -423,6 +567,18 @@ export default function WorkOrdersPage() {
 
             <div>
               <h4 className="mb-2 font-semibold text-foreground">Spare Parts ({selected.parts.length})</h4>
+              {!selected.is_financially_locked && can("work_orders", "update") && (
+                <form onSubmit={addWoPart} className="mb-2 flex gap-2">
+                  <Select className="flex-1" value={addPtId} onChange={(e) => setAddPtId(e.target.value)}>
+                    <option value="">+ {tr("Add Spare Part...")}</option>
+                    {parts.map((p) => (
+                      <option key={p.id} value={p.id}>{p.sku} — {p.name_en} ({formatUSD(p.selling_price_usd)})</option>
+                    ))}
+                  </Select>
+                  <Input className="w-20" type="number" min="0.1" step="0.1" value={addPtQty} onChange={(e) => setAddPtQty(e.target.value)} />
+                  <Button type="submit" size="sm" variant="outline" disabled={!addPtId}>{tr("Add")}</Button>
+                </form>
+              )}
               <div className="space-y-1.5">
                 {selected.parts.map((p) => (
                   <div key={p.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs">
@@ -440,6 +596,47 @@ export default function WorkOrdersPage() {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-3">
+              <h4 className="mb-2 flex items-center gap-1.5 font-semibold text-foreground">
+                <MessageSquare className="h-4 w-4 text-primary" /> {tr("Timeline Updates")} ({events.length})
+              </h4>
+              <form onSubmit={postEvent} className="mb-3 flex flex-wrap items-center gap-2">
+                <Select className="w-36" value={eventType} onChange={(e) => setEventType(e.target.value)}>
+                  <option value="NOTE">NOTE</option>
+                  <option value="DIAGNOSTIC">DIAGNOSTIC</option>
+                  <option value="INSPECTION">INSPECTION</option>
+                  <option value="CALL">CUSTOMER CALL</option>
+                </Select>
+                <Input
+                  className="flex-1 min-w-[200px]"
+                  placeholder={tr("Post repair progress note or diagnostic update...")}
+                  value={eventMsg}
+                  onChange={(e) => setEventMsg(e.target.value)}
+                />
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                  <input type="checkbox" checked={eventVisible} onChange={(e) => setEventVisible(e.target.checked)} />
+                  {tr("Customer Visible")}
+                </label>
+                <Button type="submit" size="sm" variant="secondary" disabled={!eventMsg.trim()}>{tr("Post")}</Button>
+              </form>
+              <div className="max-h-44 overflow-y-auto space-y-1.5">
+                {events.map((ev) => (
+                  <div key={ev.id} className="flex items-start justify-between rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone="blue">{ev.event_type}</Badge>
+                        <span className="font-semibold text-foreground">{ev.actor_name}</span>
+                        {ev.is_customer_visible && <Badge tone="emerald">{tr("Customer Visible")}</Badge>}
+                      </div>
+                      <p className="mt-1 text-foreground">{ev.message}</p>
+                    </div>
+                    <span className="shrink-0 text-[10px] text-muted-foreground">{new Date(ev.created_at).toLocaleString()}</span>
+                  </div>
+                ))}
+                {events.length === 0 && <div className="text-xs text-muted-foreground">{tr("No timeline updates yet.")}</div>}
               </div>
             </div>
           </div>

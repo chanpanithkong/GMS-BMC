@@ -4,9 +4,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.api.v1 import (
     appointments,
+    attachments,
     auth,
     billing,
     customers,
@@ -15,6 +17,7 @@ from app.api.v1 import (
     expenses,
     inspections,
     inventory,
+    notifications,
     purchasing,
     quotations,
     reports,
@@ -22,6 +25,7 @@ from app.api.v1 import (
     settings as settings_router,
     users,
     vehicles,
+    warranties,
     work_orders,
     workshop,
 )
@@ -34,10 +38,43 @@ import app.models  # noqa: F401
 settings = get_settings()
 
 
+async def _ensure_schema_columns(conn) -> None:
+    """Idempotently add new SRS v1.0 columns to pre-existing PostgreSQL/SQLite tables."""
+    statements = [
+        ("service_catalog", "warranty_days", "INTEGER NOT NULL DEFAULT 0"),
+        ("service_catalog", "maintenance_interval_km", "INTEGER NOT NULL DEFAULT 0"),
+        ("service_catalog", "maintenance_interval_months", "INTEGER NOT NULL DEFAULT 0"),
+        ("spare_parts", "warranty_days", "INTEGER NOT NULL DEFAULT 0"),
+        ("work_orders", "progress_token", "VARCHAR(64)"),
+        ("work_orders", "credit_authorized", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("work_orders", "credit_authorized_by", "UUID"),
+        ("work_orders", "credit_reason", "TEXT"),
+        ("work_order_parts", "is_customer_supplied", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("payments", "tendered_amount", "NUMERIC(18, 2)"),
+        ("payments", "change_amount", "NUMERIC(18, 2)"),
+        ("payments", "rounding_diff_khr", "NUMERIC(12, 2) NOT NULL DEFAULT 0.00"),
+        ("expenses", "status", "VARCHAR(25) NOT NULL DEFAULT 'PAID'"),
+        ("expenses", "approved_by", "UUID"),
+        ("expenses", "rejection_reason", "TEXT"),
+        ("users", "mfa_enabled", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("users", "mfa_secret", "VARCHAR(64)"),
+    ]
+    dialect = conn.dialect.name
+    for table, col, ddl in statements:
+        if dialect == "postgresql":
+            await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}"))
+        else:
+            existing = {r[1] for r in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()}
+            if col not in existing:
+                sqlite_ddl = ddl.replace("UUID", "CHAR(32)").replace("FALSE", "0")
+                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {sqlite_ddl}"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await _ensure_schema_columns(conn)
     async with AsyncSessionLocal() as db:
         await seed_initial_data(db)
     yield
@@ -108,6 +145,7 @@ async def health_ready():
 
 api_routers = [
     auth.router,
+    attachments.router,
     dashboard.router,
     users.router,
     customers.router,
@@ -124,6 +162,8 @@ api_routers = [
     expenses.router,
     employees.router,
     reports.router,
+    warranties.router,
+    notifications.router,
     settings_router.router,
 ]
 for r in api_routers:

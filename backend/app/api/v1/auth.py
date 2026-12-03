@@ -10,12 +10,18 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, get_current_user
-from app.core.exceptions import unauthorized
+from app.core.exceptions import not_found, unauthorized, unprocessable
 from app.core.security import (
+    build_totp_uri,
     create_access_token,
+    create_password_reset_token,
     create_refresh_token,
     decode_token,
+    generate_totp_secret,
+    hash_password,
+    validate_password_strength,
     verify_password,
+    verify_totp_code,
 )
 from app.models.auth import LoginHistory, RefreshToken, Role, User
 from app.schemas.common import ok
@@ -29,6 +35,7 @@ _login_attempts: Dict[str, list[float]] = {}
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=150)
     password: str = Field(..., min_length=1, max_length=128)
+    totp_code: Optional[str] = None
 
 
 class RefreshRequest(BaseModel):
@@ -37,6 +44,20 @@ class RefreshRequest(BaseModel):
 
 class LanguagePrefRequest(BaseModel):
     preferred_lang: str = Field(..., pattern="^(en|km)$")
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class PasswordResetRequest(BaseModel):
+    username_or_email: str = Field(..., min_length=2, max_length=150)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 def _serialize_user(user: User, perms: Dict[str, Dict[str, bool]]) -> Dict[str, Any]:
@@ -52,6 +73,7 @@ def _serialize_user(user: User, perms: Dict[str, Dict[str, bool]]) -> Dict[str, 
         "role_name_km": user.role.name_km,
         "branch_id": str(user.branch_id) if user.branch_id else None,
         "preferred_lang": user.preferred_lang,
+        "mfa_enabled": user.mfa_enabled,
         "permissions": perms,
     }
 
@@ -123,6 +145,23 @@ async def login(
         )
         await db.commit()
         raise unauthorized("INVALID_CREDS", "Account is deactivated")
+
+    if user.mfa_enabled:
+        if not payload.totp_code:
+            return ok({"mfa_required": True, "username": user.username})
+        if not verify_totp_code(user.mfa_secret or "", payload.totp_code):
+            db.add(
+                LoginHistory(
+                    user_id=user.id,
+                    username_attempted=payload.username,
+                    ip_address=ip,
+                    user_agent=ua,
+                    success=False,
+                    failure_reason="Invalid MFA code",
+                )
+            )
+            await db.commit()
+            raise unauthorized("INVALID_MFA", "Invalid 6-digit authenticator code")
 
     perms = _extract_perms(user.role)
     access_token = create_access_token(
@@ -258,3 +297,178 @@ async def update_my_language(
     current_user.user.preferred_lang = payload.preferred_lang
     await db.commit()
     return ok({"preferred_lang": current_user.user.preferred_lang})
+
+
+@router.post("/change-password")
+async def change_my_password(
+    payload: ChangePasswordRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.user.password_hash):
+        raise unauthorized("INVALID_CREDS", "Current password is incorrect")
+    pwd_err = validate_password_strength(payload.new_password)
+    if pwd_err:
+        raise unprocessable("ERR_VALIDATION_FAILED", pwd_err)
+    current_user.user.password_hash = hash_password(payload.new_password)
+    await db.commit()
+    return ok({"changed": True})
+
+
+@router.get("/login-history")
+async def list_my_login_history(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(LoginHistory)
+            .where(LoginHistory.user_id == current_user.id)
+            .order_by(LoginHistory.created_at.desc())
+            .limit(30)
+        )
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "username_attempted": r.username_attempted,
+                "ip_address": r.ip_address,
+                "user_agent": r.user_agent,
+                "success": r.success,
+                "failure_reason": r.failure_reason,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.post("/password-reset/request")
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    ident = payload.username_or_email.strip()
+    user = (
+        await db.execute(select(User).where((User.username == ident) | (User.email == ident), User.is_active == True))
+    ).scalar_one_or_none()
+    if not user:
+        return ok({"sent": True, "message": "If an account exists, a reset token has been generated."})
+    token = create_password_reset_token(str(user.id))
+    return ok({"sent": True, "reset_token": token, "username": user.username})
+
+
+@router.post("/password-reset/confirm")
+async def confirm_password_reset(
+    payload: PasswordResetConfirmRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        decoded = decode_token(payload.token)
+    except Exception:
+        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid or expired reset token")
+    if decoded.get("type") != "reset":
+        raise unauthorized("ERR_TOKEN_EXPIRED", "Invalid reset token type")
+    pwd_err = validate_password_strength(payload.new_password)
+    if pwd_err:
+        raise unprocessable("ERR_VALIDATION_FAILED", pwd_err)
+    user = (await db.execute(select(User).where(User.id == uuid.UUID(decoded["sub"])))).scalar_one_or_none()
+    if not user:
+        raise unauthorized("INVALID_CREDS", "User not found")
+    user.password_hash = hash_password(payload.new_password)
+    await db.commit()
+    return ok({"reset": True, "username": user.username})
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=12)
+
+
+class MfaDisableRequest(BaseModel):
+    password: str = Field(..., min_length=1)
+
+
+@router.post("/mfa/setup")
+async def setup_mfa(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    secret = generate_totp_secret()
+    current_user.user.mfa_secret = secret
+    await db.commit()
+    return ok(
+        {
+            "secret": secret,
+            "otpauth_uri": build_totp_uri(current_user.user.username, secret),
+        }
+    )
+
+
+@router.post("/mfa/enable")
+async def enable_mfa(
+    payload: MfaCodeRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not current_user.user.mfa_secret or not verify_totp_code(current_user.user.mfa_secret, payload.code):
+        raise unauthorized("INVALID_MFA", "Invalid 6-digit verification code")
+    current_user.user.mfa_enabled = True
+    await db.commit()
+    return ok({"mfa_enabled": True})
+
+
+@router.post("/mfa/disable")
+async def disable_mfa(
+    payload: MfaDisableRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(payload.password, current_user.user.password_hash):
+        raise unauthorized("INVALID_CREDS", "Password is incorrect")
+    current_user.user.mfa_enabled = False
+    current_user.user.mfa_secret = None
+    await db.commit()
+    return ok({"mfa_enabled": False})
+
+
+@router.get("/sessions")
+async def list_my_sessions(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    rows = (
+        await db.execute(
+            select(RefreshToken)
+            .where(RefreshToken.user_id == current_user.id, RefreshToken.revoked == False, RefreshToken.expires_at > now)
+            .order_by(RefreshToken.created_at.desc())
+        )
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "family_id": r.family_id[:12],
+                "created_at": r.created_at.isoformat(),
+                "expires_at": r.expires_at.isoformat(),
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_session(
+    session_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rt = (
+        await db.execute(select(RefreshToken).where(RefreshToken.id == session_id, RefreshToken.user_id == current_user.id))
+    ).scalar_one_or_none()
+    if not rt:
+        raise not_found("Session")
+    rt.revoked = True
+    await db.commit()
+    return ok({"revoked": True, "id": str(rt.id)})

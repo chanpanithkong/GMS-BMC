@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +13,8 @@ from app.models.crm import Customer, Vehicle
 from app.models.finance import Invoice, Payment
 from app.models.workshop import Quotation, WorkOrder
 from app.schemas.common import ok
-from app.services.common import next_document_number, record_audit_log
+from app.services.common import get_system_settings, next_document_number, record_audit_log
+from app.services.export_service import render_document_pdf
 
 router = APIRouter(prefix="/customers", tags=["Customers (CRM)"])
 
@@ -252,3 +253,48 @@ async def update_customer(
     )
     await db.commit()
     return ok({"id": str(c.id), "updated": True})
+
+
+@router.get("/{customer_id}/statement")
+async def download_customer_statement(
+    customer_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("customers", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-016: Generate bilingual customer statement PDF (USD & KHR)."""
+    c = (await db.execute(select(Customer).where(Customer.id == customer_id))).scalar_one_or_none()
+    if not c:
+        raise not_found("Customer")
+    invs = (await db.execute(select(Invoice).where(Invoice.customer_id == c.id, Invoice.status != "CANCELLED").order_by(Invoice.created_at.asc()))).scalars().all()
+    settings = await get_system_settings(db)
+    total_billed = sum(float(i.grand_total_usd) for i in invs)
+    total_paid = sum(float(i.paid_amount_usd) for i in invs)
+    closing_bal = sum(float(i.balance_due_usd) for i in invs)
+    rows = [
+        [i.created_at.strftime("%Y-%m-%d"), i.invoice_number, i.status, f"${float(i.grand_total_usd):,.2f}", f"${float(i.paid_amount_usd):,.2f}", f"${float(i.balance_due_usd):,.2f}"]
+        for i in invs
+    ] or [["-", "No invoices", "-", "$0.00", "$0.00", "$0.00"]]
+    pdf_bytes = render_document_pdf(
+        title="CUSTOMER ACCOUNT STATEMENT",
+        subtitle=c.customer_code,
+        garage_name=settings.garage_name_en,
+        garage_info=f"{settings.address} | Tel: {settings.phone}",
+        meta_lines=[
+            ("Customer", f"{c.name_en} ({c.phone_primary})"),
+            ("Account Type", f"{c.customer_type} | Credit Limit: ${float(c.credit_limit_usd):,.2f}"),
+            ("Exchange Rate", f"1 USD = {int(settings.exchange_rate_khr):,} KHR"),
+        ],
+        headers=["Date", "Invoice #", "Status", "Billed", "Paid", "Balance"],
+        rows=rows,
+        totals=[
+            ("Total Billed", f"${total_billed:,.2f}"),
+            ("Total Paid", f"${total_paid:,.2f}"),
+            ("Closing Balance (USD)", f"${closing_bal:,.2f}"),
+            ("Closing Balance (KHR)", f"{int(closing_bal * float(settings.exchange_rate_khr)):,} KHR"),
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{c.customer_code}-statement.pdf"'},
+    )

@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import conflict, not_found, unprocessable
-from app.models.crm import Customer, Vehicle, VehicleOwnershipTransfer
+from app.models.crm import Customer, Vehicle, VehicleMake, VehicleModel, VehicleOwnershipTransfer
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
 from app.services.common import record_audit_log
@@ -317,3 +317,47 @@ async def update_vehicle(
         setattr(v, k, val)
     await db.commit()
     return ok({"id": str(v.id), "updated": True})
+
+
+@router.get("/makes/catalog")
+async def list_vehicle_makes_and_models(
+    current_user: CurrentUser = Depends(require_permission("vehicles", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    makes = (await db.execute(select(VehicleMake).options(selectinload(VehicleMake.models)).order_by(VehicleMake.name.asc()))).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(m.id),
+                "name": m.name,
+                "country": m.country,
+                "models": [{"id": str(md.id), "name": md.name, "vehicle_type": md.vehicle_type} for md in m.models if md.is_active],
+            }
+            for m in makes
+            if m.is_active
+        ]
+    )
+
+
+class MakeCatalogCreateRequest(BaseModel):
+    make_name: str = Field(..., min_length=1, max_length=60)
+    country: Optional[str] = None
+    model_name: str = Field(..., min_length=1, max_length=60)
+    vehicle_type: str = Field(default="SEDAN", pattern="^(SEDAN|SUV|PICKUP|VAN|TRUCK|EV|HYBRID)$")
+
+
+@router.post("/makes/catalog", status_code=201)
+async def add_vehicle_make_model(
+    payload: MakeCatalogCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("vehicles", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    make = (await db.execute(select(VehicleMake).where(VehicleMake.name.ilike(payload.make_name.strip())))).scalar_one_or_none()
+    if not make:
+        make = VehicleMake(name=payload.make_name.strip(), country=payload.country, is_active=True)
+        db.add(make)
+        await db.flush()
+    model = VehicleModel(make_id=make.id, name=payload.model_name.strip(), vehicle_type=payload.vehicle_type, is_active=True)
+    db.add(model)
+    await db.commit()
+    return ok({"make_id": str(make.id), "model_id": str(model.id), "make": make.name, "model": model.name})

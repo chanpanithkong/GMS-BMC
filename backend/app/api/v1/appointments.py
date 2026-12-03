@@ -200,6 +200,21 @@ async def cancel_appointment(
     return ok({"id": str(apt.id), "status": apt.status})
 
 
+@router.post("/{appointment_id}/noshow")
+async def mark_appointment_noshow(
+    appointment_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("appointments", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-033: Mark overdue un-checked-in appointment as No Show."""
+    apt = (await db.execute(select(Appointment).where(Appointment.id == appointment_id))).scalar_one_or_none()
+    if not apt:
+        raise not_found("Appointment")
+    apt.status = "NO_SHOW"
+    await db.commit()
+    return ok({"id": str(apt.id), "status": apt.status})
+
+
 @router.post("/{appointment_id}/check-in", status_code=201)
 async def check_in_appointment(
     appointment_id: uuid.UUID,

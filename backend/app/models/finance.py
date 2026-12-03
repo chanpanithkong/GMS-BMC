@@ -69,6 +69,9 @@ class Payment(Base, UUIDMixin, TimestampMixin):
     amount_native: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     exchange_rate_khr: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("4050.0000"), nullable=False)
     amount_usd_equiv: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    tendered_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
+    change_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
+    rounding_diff_khr: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
     is_voided: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     void_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
@@ -119,6 +122,9 @@ class Expense(Base, UUIDMixin, TimestampMixin):
     amount_khr: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     payment_method: Mapped[str] = mapped_column(String(30), default="CASH_USD", nullable=False)
     receipt_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(25), default="PAID", nullable=False, index=True)  # DRAFT, SUBMITTED, APPROVED, REJECTED, PAID, CANCELLED
+    approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class EmployeeAttendance(Base, UUIDMixin, TimestampMixin):
@@ -151,3 +157,35 @@ class NotificationLog(Base, UUIDMixin):
     message_body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="QUEUED", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class Refund(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "refunds"
+
+    refund_no: Mapped[str] = mapped_column(String(25), unique=True, nullable=False, index=True)
+    payment_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("payments.id", ondelete="RESTRICT"), nullable=True)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False, index=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    method: Mapped[str] = mapped_column(String(30), default="BANK", nullable=False)
+    currency: Mapped[str] = mapped_column(String(5), default="USD", nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(25), default="DRAFT", nullable=False, index=True)  # DRAFT, APPROVED, POSTED, CANCELLED
+    approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    customer: Mapped["Customer"] = relationship("Customer")
+    invoice: Mapped["Invoice"] = relationship("Invoice")
+
+
+class Notification(Base, UUIDMixin):
+    __tablename__ = "notifications"
+
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    severity: Mapped[str] = mapped_column(String(20), default="INFO", nullable=False)  # CRITICAL, WARNING, INFO
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    href: Mapped[str] = mapped_column(String(150), default="/", nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)

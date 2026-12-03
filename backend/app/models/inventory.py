@@ -34,6 +34,7 @@ class SparePart(Base, UUIDMixin, TimestampMixin):
     wac_cost_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
     selling_price_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
     min_stock_level: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=Decimal("5.000"), nullable=False)
+    warranty_days: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     bin_location: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -201,3 +202,21 @@ class SupplierPayment(Base, UUIDMixin, TimestampMixin):
     payment_method: Mapped[str] = mapped_column(String(30), default="BANK_TRANSFER", nullable=False)
     payment_date: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class SupplierInvoice(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "supplier_invoices"
+
+    invoice_no: Mapped[str] = mapped_column(String(25), unique=True, nullable=False, index=True)
+    supplier_inv_no: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    purchase_order_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=True, index=True)
+    supplier_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True)
+    invoice_date: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    paid_amount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    status: Mapped[str] = mapped_column(String(25), default="DRAFT", nullable=False)  # DRAFT, ON_HOLD, POSTED, CANCELLED
+    tolerance_ok: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    supplier: Mapped["Supplier"] = relationship("Supplier")

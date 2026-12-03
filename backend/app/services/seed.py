@@ -5,18 +5,114 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import DEFAULT_RBAC_MATRIX, MODULES, ROLE_DEFINITIONS, parse_flags
 from app.core.security import hash_password, to_khr
-from app.models.auth import Branch, Role, RolePermission, SystemSetting, User
-from app.models.crm import Appointment, Customer, Vehicle
+from app.models.auth import Branch, Role, RolePermission, SystemSetting, TaxCode, User
+from app.models.crm import Appointment, Customer, Vehicle, VehicleMake, VehicleModel
 from app.models.finance import Expense, Invoice, InvoiceItem, NotificationTemplate, Payment
 from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Supplier, Warehouse
-from app.models.workshop import Quotation, QuotationItem, ServiceCatalog, WorkOrder, WorkOrderPart, WorkOrderService
+from app.models.workshop import (
+    InspectionTemplate,
+    Quotation,
+    QuotationItem,
+    ServiceCatalog,
+    WorkOrder,
+    WorkOrderPart,
+    WorkOrderService,
+)
 from app.services.common import next_document_number
+
+
+async def ensure_srs_v1_catalogs_and_permissions(db: AsyncSession) -> None:
+    """Idempotently sync new SRS v1.0 module permissions, tax codes, vehicle makes/models & templates."""
+    # 1. Sync RolePermission rows for newly added modules (e.g. warranty, notifications)
+    roles = (await db.execute(select(Role))).scalars().all()
+    for role in roles:
+        existing_mods = {
+            p.module
+            for p in (await db.execute(select(RolePermission).where(RolePermission.role_id == role.id))).scalars().all()
+        }
+        role_matrix = DEFAULT_RBAC_MATRIX.get(role.code, {})
+        for mod in MODULES:
+            if mod not in existing_mods:
+                flags = parse_flags(role_matrix.get(mod, ""))
+                db.add(RolePermission(role_id=role.id, module=mod, **flags))
+
+    # 2. Tax Codes (BR-TAX-01)
+    existing_tax = {t.code for t in (await db.execute(select(TaxCode))).scalars().all()}
+    if "VAT10" not in existing_tax:
+        db.add(TaxCode(code="VAT10", name_en="Cambodia Standard VAT 10% (Exclusive)", name_km="អាករលើតម្លៃបន្ថែម ១០%", rate_pct=Decimal("10.0000"), is_inclusive=False))
+    if "NT" not in existing_tax:
+        db.add(TaxCode(code="NT", name_en="Zero-Rated / Non-Taxable (0%)", name_km="គ្មានអាករ ០%", rate_pct=Decimal("0.0000"), is_inclusive=False))
+
+    # 3. Vehicle Makes & Models Catalogue (FR-026)
+    existing_makes = {m.name for m in (await db.execute(select(VehicleMake))).scalars().all()}
+    makes_seed = {
+        "Toyota": ("Japan", [("Camry", "SEDAN"), ("Hilux Revo", "PICKUP"), ("Prius", "SEDAN"), ("Land Cruiser Prado", "SUV"), ("RAV4", "SUV"), ("Alphard", "VAN")]),
+        "Lexus": ("Japan", [("RX 300", "SUV"), ("RX 350", "SUV"), ("LX 570", "SUV"), ("NX 300h", "SUV")]),
+        "Ford": ("USA", [("Ranger", "PICKUP"), ("Everest", "SUV"), ("Transit", "VAN")]),
+        "Hyundai": ("South Korea", [("Porter II", "VAN"), ("Staria", "VAN"), ("Tucson", "SUV"), ("Santa Fe", "SUV")]),
+        "Kia": ("South Korea", [("Carnival", "VAN"), ("Sorento", "SUV"), ("Morning", "HATCHBACK")]),
+        "Honda": ("Japan", [("CR-V", "SUV"), ("Civic", "SEDAN"), ("Accord", "SEDAN")]),
+        "Mazda": ("Japan", [("CX-5", "SUV"), ("CX-9", "SUV"), ("BT-50", "PICKUP")]),
+        "Nissan": ("Japan", [("Navara", "PICKUP"), ("Terra", "SUV")]),
+        "Mitsubishi": ("Japan", [("Triton", "PICKUP"), ("Pajero Sport", "SUV")]),
+        "Isuzu": ("Japan", [("D-Max", "PICKUP"), ("NMR 85", "TRUCK")]),
+    }
+    for make_name, (country, models) in makes_seed.items():
+        if make_name not in existing_makes:
+            mk = VehicleMake(name=make_name, country=country)
+            db.add(mk)
+            await db.flush()
+            for mdl_name, vtype in models:
+                db.add(VehicleModel(make_id=mk.id, name=mdl_name, vehicle_type=vtype))
+
+    # 4. Default Inspection Template (FR-042)
+    existing_tpl = (await db.execute(select(InspectionTemplate).where(InspectionTemplate.code == "STD-MPVI"))).scalar_one_or_none()
+    if existing_tpl is None:
+        db.add(
+            InspectionTemplate(
+                code="STD-MPVI",
+                name_en="Standard 7-Section Multi-Point Inspection",
+                name_km="ទម្រង់ត្រួតពិនិត្យរថយន្តស្តង់ដារ ៧ ផ្នែក",
+                is_default=True,
+                sections=[
+                    {"key": "exterior_body", "label_en": "Exterior Body & Paint", "mandatory": True},
+                    {"key": "glass_lights", "label_en": "Glass, Mirrors & Lighting", "mandatory": True},
+                    {"key": "tires_brakes", "label_en": "Tires, Tread Depth & Brakes", "mandatory": True},
+                    {"key": "engine_fluids", "label_en": "Engine Oil, Coolant & Belts", "mandatory": True},
+                    {"key": "battery", "label_en": "12V / Hybrid Battery Health", "mandatory": True},
+                    {"key": "interior_ac", "label_en": "Interior & A/C Cooling", "mandatory": True},
+                    {"key": "dashboard_warnings", "label_en": "Dashboard Warning Lights", "mandatory": True},
+                ],
+            )
+        )
+
+    # 5. Populate default warranty days & maintenance intervals on catalog items
+    services = (await db.execute(select(ServiceCatalog))).scalars().all()
+    for srv in services:
+        if "OIL" in srv.service_code:
+            srv.maintenance_interval_km = srv.maintenance_interval_km or 5000
+            srv.maintenance_interval_months = srv.maintenance_interval_months or 6
+            srv.warranty_days = srv.warranty_days or 90
+        elif "MAINT" in srv.service_code:
+            srv.maintenance_interval_km = srv.maintenance_interval_km or 10000
+            srv.maintenance_interval_months = srv.maintenance_interval_months or 12
+            srv.warranty_days = srv.warranty_days or 180
+        elif any(k in srv.service_code for k in ("BRK", "ENG", "ELC", "TIRE", "AC")):
+            srv.warranty_days = srv.warranty_days or 180
+
+    parts = (await db.execute(select(SparePart))).scalars().all()
+    for pt in parts:
+        if pt.warranty_days == 0 and pt.category in ("Brakes", "Electrical", "Engine", "Tires"):
+            pt.warranty_days = 180
+
+    await db.commit()
 
 
 async def seed_initial_data(db: AsyncSession) -> None:
     """Idempotent seed for roles, permissions, branches, settings, demo users, catalog & operational data."""
     res = await db.execute(select(Role).limit(1))
     if res.scalar_one_or_none() is not None:
+        await ensure_srs_v1_catalogs_and_permissions(db)
         return
 
     # 1. System Settings
@@ -448,6 +544,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
     ])
 
     await db.commit()
+    await ensure_srs_v1_catalogs_and_permissions(db)
 
     from app.services.seed_rich import seed_rich_demo_data
 

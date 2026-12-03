@@ -66,6 +66,8 @@ class User(Base, UUIDMixin, TimestampMixin):
     preferred_lang: Mapped[str] = mapped_column(String(5), default="en", nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Employee / HR fields (Module 3.15)
@@ -165,3 +167,35 @@ class DocumentSequence(Base, UUIDMixin):
     doc_type: Mapped[str] = mapped_column(String(20), nullable=False)
     year: Mapped[int] = mapped_column(Integer, nullable=False)
     last_number: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class TaxCode(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "tax_codes"
+
+    code: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(100), nullable=False)
+    name_km: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    rate_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("10.0000"), nullable=False)
+    is_inclusive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Attachment(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "attachments"
+
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)  # VEHICLE, INSPECTION, EXPENSE, WORK_ORDER
+    entity_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    file_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream", nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(20), default="LOCAL", nullable=False)  # MINIO or LOCAL
+    object_key: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+
+
+class BackgroundJobRun(Base, UUIDMixin):
+    __tablename__ = "background_job_runs"
+
+    job_name: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="SUCCESS", nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)

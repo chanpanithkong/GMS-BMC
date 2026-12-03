@@ -80,3 +80,24 @@ class Appointment(Base, UUIDMixin, TimestampMixin):
 
     customer: Mapped["Customer"] = relationship()
     vehicle: Mapped["Vehicle"] = relationship()
+
+
+class VehicleMake(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "vehicle_makes"
+
+    name: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
+    country: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    models: Mapped[list["VehicleModel"]] = relationship(back_populates="make", cascade="all, delete-orphan")
+
+
+class VehicleModel(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "vehicle_models"
+
+    make_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("vehicle_makes.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    vehicle_type: Mapped[str] = mapped_column(String(30), default="SEDAN", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    make: Mapped["VehicleMake"] = relationship(back_populates="models")

@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, CheckCircle2, XCircle, Banknote } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface ExpenseRow {
   id: string;
@@ -16,6 +16,8 @@ interface ExpenseRow {
   amount_usd: number;
   amount_khr: number;
   payment_method: string;
+  status?: string;
+  rejection_reason?: string | null;
 }
 
 export default function ExpensesPage() {
@@ -23,6 +25,7 @@ export default function ExpensesPage() {
   const [rows, setRows] = useState<ExpenseRow[]>([]);
   const pager = usePagination(rows);
   const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
   const [form, setForm] = useState({
     category: "UTILITIES",
     payee_vendor: "",
@@ -41,12 +44,33 @@ export default function ExpensesPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch("/expenses", {
-      method: "POST",
-      body: JSON.stringify({ ...form, amount_usd: Number(form.amount_usd) }),
-    });
-    setOpen(false);
-    await load();
+    setErr("");
+    try {
+      await apiFetch("/expenses", {
+        method: "POST",
+        body: JSON.stringify({ ...form, amount_usd: Number(form.amount_usd), status: "SUBMITTED" }),
+      });
+      setOpen(false);
+      await load();
+    } catch (ex) {
+      setErr((ex as Error).message);
+    }
+  };
+
+  const handleAction = async (id: string, action: "submit" | "approve" | "reject" | "pay") => {
+    setErr("");
+    try {
+      if (action === "reject") {
+        const reason = window.prompt(tr("Rejection reason:"), "Budget exceeded");
+        if (!reason) return;
+        await apiFetch(`/expenses/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+      } else {
+        await apiFetch(`/expenses/${id}/${action}`, { method: "POST", body: "{}" });
+      }
+      await load();
+    } catch (ex) {
+      setErr((ex as Error).message);
+    }
   };
 
   return (
@@ -63,6 +87,8 @@ export default function ExpensesPage() {
         }
       />
 
+      {err && <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}
+
       <Card className="p-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
@@ -75,21 +101,52 @@ export default function ExpensesPage() {
               <th className="py-3 px-2">{tr("Amount (USD)")}</th>
               <th className="py-3 px-2">{tr("Amount (KHR)")}</th>
               <th className="py-3 px-2">{tr("Method")}</th>
+              <th className="py-3 px-2">{tr("Status")}</th>
+              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {pager.pagedItems.map((e) => (
-              <tr key={e.id}>
-                <td className="py-3 px-2 font-mono text-xs font-bold">{e.expense_no}</td>
-                <td className="py-3 px-2 text-xs">{e.expense_date}</td>
-                <td className="py-3 px-2"><Badge tone="amber">{e.category}</Badge></td>
-                <td className="py-3 px-2 font-medium">{e.payee_vendor}</td>
-                <td className="py-3 px-2 text-muted-foreground">{e.description}</td>
-                <td className="py-3 px-2 font-semibold">{formatUSD(e.amount_usd)}</td>
-                <td className="py-3 px-2 text-muted-foreground">{formatKHRDirect(e.amount_khr)}</td>
-                <td className="py-3 px-2"><Badge tone="slate">{e.payment_method}</Badge></td>
-              </tr>
-            ))}
+            {pager.pagedItems.map((e) => {
+              const st = e.status || "PAID";
+              return (
+                <tr key={e.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{e.expense_no}</td>
+                  <td className="py-3 px-2 text-xs">{e.expense_date}</td>
+                  <td className="py-3 px-2"><Badge tone="amber">{e.category}</Badge></td>
+                  <td className="py-3 px-2 font-medium">{e.payee_vendor}</td>
+                  <td className="py-3 px-2 text-muted-foreground">
+                    <div>{e.description}</div>
+                    {e.rejection_reason && <div className="text-[11px] text-rose-600">{e.rejection_reason}</div>}
+                  </td>
+                  <td className="py-3 px-2 font-semibold">{formatUSD(e.amount_usd)}</td>
+                  <td className="py-3 px-2 text-muted-foreground">{formatKHRDirect(e.amount_khr)}</td>
+                  <td className="py-3 px-2"><Badge tone="slate">{e.payment_method}</Badge></td>
+                  <td className="py-3 px-2"><Badge tone={statusTone(st)}>{tr(st)}</Badge></td>
+                  <td className="py-3 px-2 text-right">
+                    <div className="flex justify-end gap-1.5">
+                      {st === "DRAFT" && can("expenses", "create") && (
+                        <Button size="sm" variant="outline" onClick={() => handleAction(e.id, "submit")}>{tr("Submit")}</Button>
+                      )}
+                      {st === "SUBMITTED" && can("expenses", "approve") && (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => handleAction(e.id, "approve")} title={tr("Approve")}>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => handleAction(e.id, "reject")} title={tr("Reject")}>
+                            <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                          </Button>
+                        </>
+                      )}
+                      {st === "APPROVED" && can("expenses", "approve") && (
+                        <Button size="sm" variant="primary" onClick={() => handleAction(e.id, "pay")}>
+                          <Banknote className="h-3.5 w-3.5" /> {tr("Mark Paid")}
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         <PaginationBar

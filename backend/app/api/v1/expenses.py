@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.exceptions import bad_request, conflict, not_found
 from app.core.security import to_khr
 from app.models.finance import Expense
 from app.schemas.common import ok
@@ -25,6 +26,11 @@ class ExpenseCreateRequest(BaseModel):
     amount_usd: Decimal = Field(..., gt=0)
     payment_method: str = Field(default="CASH_USD", pattern="^(CASH_USD|CASH_KHR|BANK|CARD|KHQR)$")
     receipt_url: Optional[str] = None
+    status: str = Field(default="SUBMITTED", pattern="^(DRAFT|SUBMITTED)$")
+
+
+class ExpenseRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=4)
 
 
 @router.get("")
@@ -57,6 +63,8 @@ async def list_expenses(
                 "amount_khr": float(e.amount_khr),
                 "payment_method": e.payment_method,
                 "receipt_url": e.receipt_url,
+                "status": e.status,
+                "rejection_reason": e.rejection_reason,
             }
             for e in rows
         ]
@@ -84,6 +92,7 @@ async def create_expense(
         amount_khr=to_khr(payload.amount_usd, rate, settings.khr_rounding_step),
         payment_method=payload.payment_method,
         receipt_url=payload.receipt_url,
+        status=payload.status,
         created_by=current_user.id,
     )
     db.add(exp)
@@ -97,7 +106,74 @@ async def create_expense(
         action="CREATE",
         entity_type="Expense",
         entity_id=str(exp.id),
-        new_values={"expense_no": exp_no, "amount_usd": str(payload.amount_usd)},
+        new_values={"expense_no": exp_no, "amount_usd": str(payload.amount_usd), "status": exp.status},
     )
     await db.commit()
-    return ok({"id": str(exp.id), "expense_no": exp_no, "amount_usd": float(exp.amount_usd), "amount_khr": float(exp.amount_khr)})
+    return ok({"id": str(exp.id), "expense_no": exp_no, "amount_usd": float(exp.amount_usd), "amount_khr": float(exp.amount_khr), "status": exp.status})
+
+
+@router.post("/{expense_id}/submit")
+async def submit_expense(
+    expense_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("expenses", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    exp = (await db.execute(select(Expense).where(Expense.id == expense_id))).scalar_one_or_none()
+    if not exp:
+        raise not_found("Expense")
+    if exp.status not in ("DRAFT", "REJECTED"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot submit expense in status {exp.status}")
+    exp.status = "SUBMITTED"
+    await db.commit()
+    return ok({"id": str(exp.id), "status": exp.status})
+
+
+@router.post("/{expense_id}/approve")
+async def approve_expense(
+    expense_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("expenses", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    exp = (await db.execute(select(Expense).where(Expense.id == expense_id))).scalar_one_or_none()
+    if not exp:
+        raise not_found("Expense")
+    if exp.status not in ("DRAFT", "SUBMITTED"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot approve expense in status {exp.status}")
+    if exp.created_by == current_user.id and current_user.role_code not in ("SUPER_ADMIN", "GARAGE_OWNER"):
+        raise conflict("ERR_SOD_VIOLATION", "Segregation of duties: submitter cannot approve own expense (BR-EXP-01)")
+    exp.status = "APPROVED"
+    exp.approved_by = current_user.id
+    await db.commit()
+    return ok({"id": str(exp.id), "status": exp.status})
+
+
+@router.post("/{expense_id}/reject")
+async def reject_expense(
+    expense_id: uuid.UUID,
+    payload: ExpenseRejectRequest,
+    current_user: CurrentUser = Depends(require_permission("expenses", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    exp = (await db.execute(select(Expense).where(Expense.id == expense_id))).scalar_one_or_none()
+    if not exp:
+        raise not_found("Expense")
+    exp.status = "REJECTED"
+    exp.rejection_reason = payload.reason
+    await db.commit()
+    return ok({"id": str(exp.id), "status": exp.status})
+
+
+@router.post("/{expense_id}/pay")
+async def pay_expense(
+    expense_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("expenses", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    exp = (await db.execute(select(Expense).where(Expense.id == expense_id))).scalar_one_or_none()
+    if not exp:
+        raise not_found("Expense")
+    if exp.status not in ("APPROVED", "SUBMITTED"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot mark {exp.status} expense as paid")
+    exp.status = "PAID"
+    await db.commit()
+    return ok({"id": str(exp.id), "status": exp.status})

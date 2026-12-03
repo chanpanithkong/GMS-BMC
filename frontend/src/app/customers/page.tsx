@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, Eye } from "lucide-react";
+import { Plus, Search, Eye, FileDown, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, formatUSD } from "@/lib/api";
+import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
 
 interface CustomerRow {
@@ -38,6 +38,7 @@ export default function CustomersPage() {
   const [typeFilter, setTypeFilter] = useState("");
   const [hasBalance, setHasBalance] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [err, setErr] = useState("");
 
@@ -68,19 +69,22 @@ export default function CustomersPage() {
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      await apiFetch("/customers", {
-        method: "POST",
-        body: JSON.stringify({
-          ...form,
-          credit_limit_usd: Number(form.credit_limit_usd || 0),
-          payment_terms_days: Number(form.payment_terms_days || 0),
-        }),
-      });
+      const payload = {
+        ...form,
+        credit_limit_usd: Number(form.credit_limit_usd || 0),
+        payment_terms_days: Number(form.payment_terms_days || 0),
+      };
+      if (editingId) {
+        await apiFetch(`/customers/${editingId}`, { method: "PATCH", body: JSON.stringify(payload) });
+      } else {
+        await apiFetch("/customers", { method: "POST", body: JSON.stringify(payload) });
+      }
       setCreateOpen(false);
+      setEditingId(null);
       setForm({
         customer_type: "INDIVIDUAL",
         name_en: "",
@@ -100,6 +104,25 @@ export default function CustomersPage() {
     }
   };
 
+  const openEdit = (c: CustomerRow) => {
+    setEditingId(c.id);
+    setForm({
+      customer_type: c.customer_type,
+      name_en: c.name_en,
+      name_km: c.name_km || "",
+      phone_primary: c.phone_primary,
+      telegram_chat_id: c.telegram_chat_id || "",
+      email: c.email || "",
+      vat_tin: c.vat_tin || "",
+      address: c.address || "",
+      credit_limit_usd: String(c.credit_limit_usd),
+      payment_terms_days: String(c.payment_terms_days),
+      notes: "",
+    });
+    setErr("");
+    setCreateOpen(true);
+  };
+
   const openDetail = async (id: string) => {
     const d = await apiFetch<CustomerDetail>(`/customers/${id}`);
     setDetail(d);
@@ -112,7 +135,26 @@ export default function CustomersPage() {
         subtitle="Individual vehicle owners & corporate fleet accounts with VAT TIN & credit terms"
         action={
           can("customers", "create") && (
-            <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingId(null);
+                setForm({
+                  customer_type: "INDIVIDUAL",
+                  name_en: "",
+                  name_km: "",
+                  phone_primary: "",
+                  telegram_chat_id: "",
+                  email: "",
+                  vat_tin: "",
+                  address: "",
+                  credit_limit_usd: "0",
+                  payment_terms_days: "0",
+                  notes: "",
+                });
+                setCreateOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" /> {tr("Register Customer")}
             </Button>
           )
@@ -170,7 +212,12 @@ export default function CustomersPage() {
                   <td className="py-3 px-2">{c.vehicles_count}</td>
                   <td className="py-3 px-2 font-medium">{formatUSD(c.total_spend_usd)}</td>
                   <td className="py-3 px-2 font-semibold text-rose-600">{formatUSD(c.balance_due_usd)}</td>
-                  <td className="py-3 px-2 text-right">
+                  <td className="py-3 px-2 text-right space-x-1">
+                    {can("customers", "update") && (
+                      <Button size="sm" variant="outline" onClick={() => openEdit(c)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => openDetail(c.id)}>
                       <Eye className="h-3.5 w-3.5" /> {tr("Dossier")}
                     </Button>
@@ -197,8 +244,8 @@ export default function CustomersPage() {
         />
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register New Customer">
-        <form onSubmit={handleCreate} className="space-y-3">
+      <Modal open={createOpen} onClose={() => { setCreateOpen(false); setEditingId(null); }} title={editingId ? tr("Edit Customer") : "Register New Customer"}>
+        <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Customer Type</label>
@@ -264,6 +311,11 @@ export default function CustomersPage() {
       <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title={detail ? `${detail.customer_code} — ${detail.name_en}` : ""} maxWidth="max-w-3xl">
         {detail && (
           <div className="space-y-4 text-sm">
+            <div className="flex justify-end">
+              <Button size="sm" variant="outline" onClick={() => downloadFile(`/customers/${detail.id}/statement`, `${detail.customer_code}-statement.pdf`)}>
+                <FileDown className="h-3.5 w-3.5" /> {tr("Statement PDF")}
+              </Button>
+            </div>
             <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-xs">
               <div><strong>Phone:</strong> {detail.phone_primary}</div>
               <div><strong>VAT TIN:</strong> {detail.vat_tin || "-"}</div>

@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { LogIn, LogOut } from "lucide-react";
+import { LogIn, LogOut, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, usePagination } from "@/components/ui";
 
 interface EmployeeRow {
   id: string;
@@ -13,6 +13,7 @@ interface EmployeeRow {
   full_name_km?: string;
   role_name_en: string;
   department?: string;
+  job_title?: string;
   hourly_cost_usd: number;
   specializations: string[];
   assigned_jobs: number;
@@ -30,12 +31,14 @@ interface AttendanceRow {
 }
 
 export default function EmployeesPage() {
-  const { t, tr } = useAuth();
+  const { t, tr, can } = useAuth();
   const [tab, setTab] = useState<"staff" | "attendance" | "productivity">("staff");
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
   const empPager = usePagination(employees);
   const attPager = usePagination(attendance);
+  const [editEmp, setEditEmp] = useState<EmployeeRow | null>(null);
+  const [empForm, setEmpForm] = useState({ department: "", job_title: "", hourly_cost_usd: "0", specializations_csv: "" });
 
   const load = useCallback(async () => {
     const [emps, att] = await Promise.all([
@@ -117,6 +120,7 @@ export default function EmployeesPage() {
                 <th className="py-3 px-2">{tr("Jobs")}</th>
                 <th className="py-3 px-2">{tr("Billed vs Actual")}</th>
                 <th className="py-3 px-2">{tr("Efficiency")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -137,6 +141,25 @@ export default function EmployeesPage() {
                   <td className="py-3 px-2">{e.assigned_jobs}</td>
                   <td className="py-3 px-2 text-xs">{e.billed_hours}h / {e.actual_hours}h</td>
                   <td className="py-3 px-2 font-bold text-emerald-700">{e.efficiency_pct}%</td>
+                  <td className="py-3 px-2 text-right">
+                    {can("users", "update") && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditEmp(e);
+                          setEmpForm({
+                            department: e.department || "",
+                            job_title: e.job_title || "",
+                            hourly_cost_usd: String(e.hourly_cost_usd),
+                            specializations_csv: e.specializations.join(", "),
+                          });
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -162,6 +185,38 @@ export default function EmployeesPage() {
           />
         )}
       </Card>
+
+      <Modal open={Boolean(editEmp)} onClose={() => setEditEmp(null)} title={`${tr("Edit HR & Skills")} — ${editEmp?.full_name_en}`}>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editEmp) return;
+            await apiFetch(`/users/${editEmp.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                department: empForm.department || undefined,
+                job_title: empForm.job_title || undefined,
+                hourly_cost_usd: Number(empForm.hourly_cost_usd || 0),
+                specializations: empForm.specializations_csv.split(",").map((s) => s.trim()).filter(Boolean),
+              }),
+            });
+            setEditEmp(null);
+            await load();
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="Department (e.g. Workshop)" value={empForm.department} onChange={(e) => setEmpForm({ ...empForm, department: e.target.value })} />
+            <Input placeholder="Job Title" value={empForm.job_title} onChange={(e) => setEmpForm({ ...empForm, job_title: e.target.value })} />
+          </div>
+          <Input type="number" step="0.5" placeholder="Hourly Cost (USD)" value={empForm.hourly_cost_usd} onChange={(e) => setEmpForm({ ...empForm, hourly_cost_usd: e.target.value })} />
+          <Input placeholder="Skills / Specializations (comma-separated)" value={empForm.specializations_csv} onChange={(e) => setEmpForm({ ...empForm, specializations_csv: e.target.value })} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setEditEmp(null)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Save")}</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

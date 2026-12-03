@@ -19,7 +19,9 @@ MODULES: List[str] = [
     "payments",
     "expenses",
     "employees",
+    "warranty",
     "reports",
+    "notifications",
     "settings",
 ]
 
@@ -58,7 +60,9 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "payments": "V,C,U,A,X,E,M",
         "expenses": "V,C,U,D,A,E,M",
         "employees": "V,C,U,D,E,M",
+        "warranty": "V,C,U,D,A,X,E,M",
         "reports": "V,E,M",
+        "notifications": "V,C,U,D,M",
         "settings": "V,U,M",
     },
     "GARAGE_OWNER": {
@@ -80,7 +84,9 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "payments": "V,A,X,E,M",
         "expenses": "V,C,U,A,E,M",
         "employees": "V,C,U,D,E,M",
+        "warranty": "V,C,U,A,X,E,M",
         "reports": "V,E,M",
+        "notifications": "V,C,U,M",
         "settings": "V,U,M",
     },
     "GENERAL_MANAGER": {
@@ -102,7 +108,9 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "payments": "V,A,X,E",
         "expenses": "V,C,U,A,E",
         "employees": "V,C,U,E",
+        "warranty": "V,C,U,A,X,E",
         "reports": "V,E",
+        "notifications": "V,C,U",
         "settings": "V",
     },
     "RECEPTIONIST": {
@@ -114,6 +122,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "work_orders": "V,C",
         "services": "V",
         "quotations": "V",
+        "warranty": "V,C",
+        "notifications": "V,U",
     },
     "SERVICE_ADVISOR": {
         "dashboard": "V",
@@ -128,6 +138,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "inventory": "V",
         "quotations": "V,C,U,E",
         "invoices": "V",
+        "warranty": "V,C,U,E",
+        "notifications": "V,C,U",
         "reports": "V,Ops",
     },
     "WORKSHOP_SUPERVISOR": {
@@ -143,6 +155,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "inventory": "V",
         "quotations": "V",
         "employees": "V",
+        "warranty": "V,U,A",
+        "notifications": "V,U",
         "reports": "V,Ops",
     },
     "MECHANIC": {
@@ -156,6 +170,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "spare_parts": "V",
         "inventory": "V",
         "employees": "V",
+        "warranty": "V",
+        "notifications": "V,U",
     },
     "INVENTORY_MANAGER": {
         "dashboard": "V",
@@ -166,6 +182,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "spare_parts": "V,C,U,E,M",
         "inventory": "V,C,U,E,M",
         "purchasing": "V,C,U,E",
+        "warranty": "V",
+        "notifications": "V,U",
         "reports": "V,E",
     },
     "ACCOUNTANT": {
@@ -182,6 +200,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "payments": "V,A,E",
         "expenses": "V,C,U,A,E,M",
         "employees": "V,E",
+        "warranty": "V,E",
+        "notifications": "V,U",
         "reports": "V,E",
     },
     "CASHIER": {
@@ -196,6 +216,8 @@ DEFAULT_RBAC_MATRIX: Dict[str, Dict[str, str]] = {
         "invoices": "V,C,E",
         "payments": "V,C,E",
         "expenses": "V,C",
+        "warranty": "V",
+        "notifications": "V,U",
         "reports": "V,E",
     },
 }

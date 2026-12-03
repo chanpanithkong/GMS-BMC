@@ -20,7 +20,21 @@ class ServiceCatalog(Base, UUIDMixin, TimestampMixin):
     estimated_hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("1.00"), nullable=False)
     standard_price_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
     default_parts_bom: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+    warranty_days: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    maintenance_interval_km: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    maintenance_interval_months: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_taxable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class InspectionTemplate(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "inspection_templates"
+
+    code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(120), nullable=False)
+    name_km: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    sections: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
@@ -122,12 +136,17 @@ class WorkOrder(Base, UUIDMixin, TimestampMixin):
     is_financially_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     exchange_rate_khr: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("4050.0000"), nullable=False)
     discount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    progress_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    credit_authorized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    credit_authorized_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    credit_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     services: Mapped[list["WorkOrderService"]] = relationship(back_populates="work_order", cascade="all, delete-orphan")
     parts: Mapped[list["WorkOrderPart"]] = relationship(back_populates="work_order", cascade="all, delete-orphan")
     sublets: Mapped[list["WorkOrderSublet"]] = relationship(back_populates="work_order", cascade="all, delete-orphan")
+    events: Mapped[list["WorkOrderEvent"]] = relationship(back_populates="work_order", cascade="all, delete-orphan")
     customer: Mapped["Customer"] = relationship("Customer")
     vehicle: Mapped["Vehicle"] = relationship("Vehicle")
 
@@ -168,6 +187,7 @@ class WorkOrderPart(Base, UUIDMixin, TimestampMixin):
     unit_cost_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
     unit_price_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
     line_total_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    is_customer_supplied: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_supplemental: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     supplemental_approved: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     supplemental_approved_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
@@ -196,3 +216,17 @@ class WorkOrderTimeLog(Base, UUIDMixin):
     action: Mapped[str] = mapped_column(String(20), nullable=False)  # START, PAUSE, COMPLETE
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class WorkOrderEvent(Base, UUIDMixin):
+    __tablename__ = "work_order_events"
+
+    work_order_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    actor_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    actor_name: Mapped[str] = mapped_column(String(120), default="System", nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)  # STATUS, NOTE, DIAGNOSIS, APPROVAL, QC, PARTS
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    is_customer_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    work_order: Mapped["WorkOrder"] = relationship(back_populates="events")

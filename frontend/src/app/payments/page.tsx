@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Calculator, CheckCircle } from "lucide-react";
+import { Calculator, CheckCircle, Ban } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface PaymentRow {
   id: string;
@@ -13,6 +13,7 @@ interface PaymentRow {
   currency: string;
   amount_native: number;
   amount_usd_equiv: number;
+  is_voided?: boolean;
   paid_at: string;
 }
 interface ClosingRow {
@@ -27,14 +28,30 @@ interface ClosingRow {
   status: string;
 }
 
+interface RefundRow {
+  id: string;
+  refund_no: string;
+  invoice_number: string;
+  customer_name: string;
+  amount_usd: number;
+  method: string;
+  reason: string;
+  status: string;
+}
+
 export default function PaymentsPage() {
   const { t, tr, can } = useAuth();
-  const [tab, setTab] = useState<"receipts" | "closings">("receipts");
+  const [tab, setTab] = useState<"receipts" | "closings" | "refunds">("receipts");
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [closings, setClosings] = useState<ClosingRow[]>([]);
+  const [refunds, setRefunds] = useState<RefundRow[]>([]);
+  const [invoices, setInvoices] = useState<{ id: string; invoice_number: string; customer_name: string; paid_amount_usd: number }[]>([]);
   const paymentsPager = usePagination(payments);
   const closingsPager = usePagination(closings);
+  const refundsPager = usePagination(refunds);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [rfdOpen, setRfdOpen] = useState(false);
+  const [rfdForm, setRfdForm] = useState({ invoice_id: "", amount_usd: "10.00", method: "BANK", reason: "" });
   const [closeForm, setCloseForm] = useState({
     shift_date: new Date().toISOString().slice(0, 10),
     counted_usd: "0",
@@ -43,12 +60,16 @@ export default function PaymentsPage() {
   });
 
   const load = useCallback(async () => {
-    const [p, c] = await Promise.all([
+    const [p, c, r, inv] = await Promise.all([
       apiFetch<PaymentRow[]>("/payments"),
       apiFetch<ClosingRow[]>("/cash-closings"),
+      apiFetch<RefundRow[]>("/payments/refunds"),
+      apiFetch<{ id: string; invoice_number: string; customer_name: string; paid_amount_usd: number }[]>("/invoices"),
     ]);
     setPayments(p);
     setClosings(c);
+    setRefunds(r);
+    setInvoices(inv.filter((x) => x.paid_amount_usd > 0));
   }, []);
 
   useEffect(() => {
@@ -76,6 +97,42 @@ export default function PaymentsPage() {
     await load();
   };
 
+  const submitRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch("/payments/refunds", {
+      method: "POST",
+      body: JSON.stringify({ ...rfdForm, amount_usd: Number(rfdForm.amount_usd) }),
+    });
+    setRfdOpen(false);
+    setTab("refunds");
+    await load();
+  };
+
+  const approveRefund = async (id: string) => {
+    try {
+      await apiFetch(`/payments/refunds/${id}/approve`, { method: "POST" });
+      await load();
+    } catch (ex: unknown) {
+      alert(ex instanceof Error ? ex.message : "Approval failed");
+    }
+  };
+
+  const postRefund = async (id: string) => {
+    await apiFetch(`/payments/refunds/${id}/post`, { method: "POST" });
+    await load();
+  };
+
+  const voidPayment = async (p: PaymentRow) => {
+    const reason = window.prompt(tr("Enter reason to void payment (min 5 chars):"), "Entered wrong amount");
+    if (!reason || reason.trim().length < 5) return;
+    try {
+      await apiFetch(`/payments/${p.id}/void`, { method: "POST", body: JSON.stringify({ reason }) });
+      await load();
+    } catch (ex: unknown) {
+      alert(ex instanceof Error ? ex.message : "Void payment failed");
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -90,13 +147,21 @@ export default function PaymentsPage() {
         }
       />
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === "receipts" ? "primary" : "outline"} onClick={() => setTab("receipts")}>
           Payment Receipts ({payments.length})
         </Button>
         <Button size="sm" variant={tab === "closings" ? "primary" : "outline"} onClick={() => setTab("closings")}>
           Daily Cash Closings ({closings.length})
         </Button>
+        <Button size="sm" variant={tab === "refunds" ? "primary" : "outline"} onClick={() => setTab("refunds")}>
+          {tr("Refunds")} ({refunds.length})
+        </Button>
+        {can("payments", "create") && (
+          <Button size="sm" variant="outline" onClick={() => setRfdOpen(true)}>
+            + {tr("Refunds")}
+          </Button>
+        )}
       </div>
 
       <Card className="p-4 overflow-x-auto">
@@ -109,6 +174,8 @@ export default function PaymentsPage() {
                 <th className="py-3 px-2">{tr("Native Tender")}</th>
                 <th className="py-3 px-2">{tr("USD Equiv")}</th>
                 <th className="py-3 px-2">{tr("Paid At")}</th>
+                <th className="py-3 px-2">{tr("Status")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -121,11 +188,21 @@ export default function PaymentsPage() {
                   </td>
                   <td className="py-3 px-2 font-semibold">{formatUSD(p.amount_usd_equiv)}</td>
                   <td className="py-3 px-2 text-xs text-muted-foreground">{new Date(p.paid_at).toLocaleString()}</td>
+                  <td className="py-3 px-2">
+                    <Badge tone={p.is_voided ? "rose" : "emerald"}>{p.is_voided ? tr("VOIDED") : tr("POSTED")}</Badge>
+                  </td>
+                  <td className="py-3 px-2 text-right">
+                    {!p.is_voided && can("payments", "approve") && (
+                      <Button size="sm" variant="ghost" onClick={() => voidPayment(p)} title={tr("Void Payment")}>
+                        <Ban className="h-3.5 w-3.5 text-rose-600" />
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        ) : (
+        ) : tab === "closings" ? (
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
@@ -158,6 +235,40 @@ export default function PaymentsPage() {
               ))}
             </tbody>
           </table>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <th className="py-3 px-2">Refund #</th>
+                <th className="py-3 px-2">Invoice #</th>
+                <th className="py-3 px-2">Customer</th>
+                <th className="py-3 px-2">Amount ($)</th>
+                <th className="py-3 px-2">Reason</th>
+                <th className="py-3 px-2">Status</th>
+                <th className="py-3 px-2 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {refundsPager.pagedItems.map((r) => (
+                <tr key={r.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{r.refund_no}</td>
+                  <td className="py-3 px-2 font-mono text-xs">{r.invoice_number}</td>
+                  <td className="py-3 px-2">{r.customer_name}</td>
+                  <td className="py-3 px-2 font-semibold">{formatUSD(r.amount_usd)}</td>
+                  <td className="py-3 px-2 text-xs text-muted-foreground">{r.reason}</td>
+                  <td className="py-3 px-2"><Badge tone={statusTone(r.status)}>{r.status}</Badge></td>
+                  <td className="py-3 px-2 text-right space-x-1">
+                    {r.status === "DRAFT" && can("payments", "approve") && (
+                      <Button size="sm" variant="outline" onClick={() => approveRefund(r.id)}>Approve</Button>
+                    )}
+                    {r.status === "APPROVED" && can("payments", "approve") && (
+                      <Button size="sm" variant="secondary" onClick={() => postRefund(r.id)}>Post</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
         {tab === "receipts" ? (
           <PaginationBar
@@ -168,7 +279,7 @@ export default function PaymentsPage() {
             onPageChange={paymentsPager.setPage}
             onPageSizeChange={paymentsPager.setPageSize}
           />
-        ) : (
+        ) : tab === "closings" ? (
           <PaginationBar
             page={closingsPager.page}
             totalPages={closingsPager.totalPages}
@@ -177,8 +288,39 @@ export default function PaymentsPage() {
             onPageChange={closingsPager.setPage}
             onPageSizeChange={closingsPager.setPageSize}
           />
+        ) : (
+          <PaginationBar
+            page={refundsPager.page}
+            totalPages={refundsPager.totalPages}
+            totalItems={refundsPager.totalItems}
+            pageSize={refundsPager.pageSize}
+            onPageChange={refundsPager.setPage}
+            onPageSizeChange={refundsPager.setPageSize}
+          />
         )}
       </Card>
+
+      <Modal open={rfdOpen} onClose={() => setRfdOpen(false)} title="Create Customer Refund">
+        <form onSubmit={submitRefund} className="space-y-3">
+          <Select value={rfdForm.invoice_id} onChange={(e) => setRfdForm({ ...rfdForm, invoice_id: e.target.value })} required>
+            <option value="">Select Paid Invoice...</option>
+            {invoices.map((i) => <option key={i.id} value={i.id}>{i.invoice_number} — {i.customer_name} (Paid {formatUSD(i.paid_amount_usd)})</option>)}
+          </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <Input type="number" step="0.01" value={rfdForm.amount_usd} onChange={(e) => setRfdForm({ ...rfdForm, amount_usd: e.target.value })} placeholder="Amount ($)" required />
+            <Select value={rfdForm.method} onChange={(e) => setRfdForm({ ...rfdForm, method: e.target.value })}>
+              <option value="BANK">Bank Transfer</option>
+              <option value="CASH_USD">Cash USD</option>
+              <option value="KHQR">KHQR</option>
+            </Select>
+          </div>
+          <Input value={rfdForm.reason} onChange={(e) => setRfdForm({ ...rfdForm, reason: e.target.value })} placeholder="Refund reason (min 5 chars)..." required />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRfdOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="secondary">Create Draft Refund</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={closeOpen} onClose={() => setCloseOpen(false)} title="Daily Cashier Cash Closing Wizard">
         <form onSubmit={submitClosing} className="space-y-3">

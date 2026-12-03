@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { Wrench, ShieldCheck, LockKeyhole, Calculator, Boxes, ScrollText, Loader2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Button, Input } from "@/components/ui";
@@ -25,6 +26,8 @@ export default function LoginPage() {
   const { login, lang, setLang, tr } = useAuth();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("Admin@2026!");
+  const [totpCode, setTotpCode] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -33,7 +36,10 @@ export default function LoginPage() {
     setError("");
     setSubmitting(true);
     try {
-      await login(username, password);
+      const needsMfa = await login(username, password, mfaRequired ? totpCode : undefined);
+      if (needsMfa) {
+        setMfaRequired(true);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Sign in failed");
     } finally {
@@ -128,7 +134,12 @@ export default function LoginPage() {
               />
             </div>
             <div className="grid gap-1.5">
-              <label className="text-sm font-medium khmer-safe">{tr("Password")}</label>
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium khmer-safe">{tr("Password")}</label>
+                <Link href="/reset-password" className="text-xs font-medium text-primary hover:underline khmer-safe">
+                  {tr("Forgot password?")}
+                </Link>
+              </div>
               <Input
                 className="h-10"
                 type="password"
@@ -138,6 +149,20 @@ export default function LoginPage() {
                 required
               />
             </div>
+            {mfaRequired && (
+              <div className="grid gap-1.5">
+                <label className="text-sm font-medium khmer-safe">{tr("Authenticator Code (6 digits)")}</label>
+                <Input
+                  className="h-10 font-mono tracking-widest"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="123456"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  required
+                />
+              </div>
+            )}
             <Button type="submit" className="h-10 w-full khmer-safe" disabled={submitting}>
               {submitting ? <Loader2 className="size-4 animate-spin" /> : <LockKeyhole className="size-4" />}
               {tr("Sign in")}

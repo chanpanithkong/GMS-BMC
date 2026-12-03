@@ -28,6 +28,14 @@ interface VehicleOpt {
   current_odometer_km: number;
 }
 
+interface InsTemplateOpt {
+  id: string;
+  code: string;
+  name_en: string;
+  sections: string[];
+  is_default: boolean;
+}
+
 const CHECKPOINTS = [
   "exterior_body",
   "glass_lights",
@@ -43,6 +51,8 @@ export default function InspectionsPage() {
   const [rows, setRows] = useState<InspectionRow[]>([]);
   const pager = usePagination(rows);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
+  const [templates, setTemplates] = useState<InsTemplateOpt[]>([]);
+  const [selectedTplId, setSelectedTplId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [err, setErr] = useState("");
   const [form, setForm] = useState({
@@ -50,6 +60,7 @@ export default function InspectionsPage() {
     odometer_km: "",
     fuel_level: "HALF",
     damage_notes: "",
+    photo_url: "",
     customer_approved: true,
   });
   const [checklist, setChecklist] = useState<Record<string, string>>(
@@ -57,17 +68,26 @@ export default function InspectionsPage() {
   );
 
   const load = useCallback(async () => {
-    const [ins, vehs] = await Promise.all([
+    const [ins, vehs, tpls] = await Promise.all([
       apiFetch<InspectionRow[]>("/inspections"),
       apiFetch<VehicleOpt[]>("/vehicles"),
+      apiFetch<InsTemplateOpt[]>("/inspections/templates/list"),
     ]);
     setRows(ins);
     setVehicles(vehs);
+    setTemplates(tpls);
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const applyTemplate = (tplId: string) => {
+    setSelectedTplId(tplId);
+    const tpl = templates.find((x) => x.id === tplId);
+    const secs = tpl && tpl.sections.length > 0 ? tpl.sections : CHECKPOINTS;
+    setChecklist(Object.fromEntries(secs.map((s) => [s.toLowerCase().replace(/\s+/g, "_"), "PASS"])));
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,6 +101,7 @@ export default function InspectionsPage() {
           fuel_level: form.fuel_level,
           checklist_results: checklist,
           damage_notes: form.damage_notes,
+          photos: form.photo_url.trim() ? [{ url: form.photo_url.trim(), label: "Walk-around" }] : [],
           customer_approved: form.customer_approved,
         }),
       });
@@ -89,6 +110,11 @@ export default function InspectionsPage() {
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Failed to submit MPVI");
     }
+  };
+
+  const approveSignOff = async (id: string) => {
+    await apiFetch(`/inspections/${id}/approve`, { method: "POST", body: "{}" });
+    await load();
   };
 
   return (
@@ -139,13 +165,32 @@ export default function InspectionsPage() {
                   {ins.customer_approved ? (
                     <Badge tone="emerald"><CheckCircle2 className="h-3 w-3 mr-1" /> Signed</Badge>
                   ) : (
-                    <Badge tone="amber">Pending</Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone="amber">Pending</Badge>
+                      {can("inspections", "update") && (
+                        <Button size="sm" variant="outline" onClick={() => approveSignOff(ins.id)}>
+                          {tr("Approve")}
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </td>
-                <td className="py-3 px-2 text-right">
+                <td className="py-3 px-2 text-right space-x-1">
                   <Button size="sm" variant="outline" onClick={() => downloadFile(`/inspections/${ins.id}/pdf`, `${ins.inspection_no}.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> A4 PDF
                   </Button>
+                  {can("work_orders", "create") && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const res = await apiFetch<{ wo_number: string }>(`/inspections/${ins.id}/convert-to-wo`, { method: "POST" });
+                        alert(`Draft Work Order ${res.wo_number} created from ${ins.inspection_no}`);
+                      }}
+                    >
+                      {tr("Create WO")}
+                    </Button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -164,7 +209,16 @@ export default function InspectionsPage() {
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Multi-Point Vehicle Check-In Inspection" maxWidth="max-w-3xl">
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Inspection Template")}</label>
+              <Select value={selectedTplId} onChange={(e) => applyTemplate(e.target.value)}>
+                <option value="">Standard 7-Point MPVI</option>
+                {templates.map((tp) => (
+                  <option key={tp.id} value={tp.id}>{tp.code} — {tp.name_en}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
               <Select
                 value={form.vehicle_id}
@@ -193,7 +247,7 @@ export default function InspectionsPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {CHECKPOINTS.map((cp) => (
+            {Object.keys(checklist).map((cp) => (
               <div key={cp} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
                 <span className="text-xs font-semibold capitalize text-foreground">{cp.replaceAll("_", " ")}</span>
                 <div className="flex gap-1">
@@ -220,7 +274,7 @@ export default function InspectionsPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Fuel Level</label>
               <Select value={form.fuel_level} onChange={(e) => setForm({ ...form, fuel_level: e.target.value })}>
@@ -234,6 +288,30 @@ export default function InspectionsPage() {
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Scratches / Damage Notes</label>
               <Input value={form.damage_notes} onChange={(e) => setForm({ ...form, damage_notes: e.target.value })} placeholder="Minor scratch on rear bumper" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Condition Photo URL")}</label>
+              <div className="flex gap-1.5">
+                <Input value={form.photo_url} onChange={(e) => setForm({ ...form, photo_url: e.target.value })} placeholder="https://..." />
+                <label className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-accent">
+                  {tr("Upload Photo")}
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const fd = new FormData();
+                      fd.append("file", f);
+                      fd.append("entity_type", "INSPECTION");
+                      fd.append("entity_id", form.work_order_id || "DRAFT");
+                      const uploaded = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
+                      setForm((prev) => ({ ...prev, photo_url: uploaded.url }));
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
 

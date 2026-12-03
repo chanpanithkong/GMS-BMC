@@ -326,3 +326,187 @@ async def test_ac011_grn_wac_and_ac012_cash_closing_and_reports(client: AsyncCli
 
     r_xlsx = await client.get("/api/v1/reports/revenue-summary/export?format=xlsx", headers=acc_h)
     assert r_xlsx.status_code == 200 and len(r_xlsx.content) > 500
+
+
+@pytest.mark.asyncio
+async def test_srs_v1_warranty_refund_journal_and_reports(client: AsyncClient):
+    adv_h = {"Authorization": f"Bearer {await login_as(client, 'advisor', 'Advisor@2026!')}"}
+    acc_h = {"Authorization": f"Bearer {await login_as(client, 'accountant', 'Acc@2026!')}"}
+    own_h = {"Authorization": f"Bearer {await login_as(client, 'owner', 'Owner@2026!')}"}
+    cash_h = {"Authorization": f"Bearer {await login_as(client, 'cashier', 'Cashier@2026!')}"}
+
+    vehs = (await client.get("/api/v1/vehicles", headers=adv_h)).json()["data"]
+    veh = vehs[0]
+
+    # FR-119 / FR-120 / FR-121: Register warranty, check coverage, submit claim -> approve creates zero-price WO
+    r_war = await client.post(
+        "/api/v1/warranties",
+        headers=adv_h,
+        json={
+            "vehicle_id": veh["id"],
+            "coverage_type": "COMPREHENSIVE",
+            "coverage_notes": "Brake pads & workmanship warranty",
+            "warranty_days": 180,
+            "mileage_limit_km": 10000,
+            "start_odometer_km": veh["current_odometer_km"],
+        },
+    )
+    assert r_war.status_code == 201
+    war_id = r_war.json()["data"]["id"]
+
+    r_chk = await client.get(f"/api/v1/warranties/check?q={veh['license_plate']}", headers=adv_h)
+    assert r_chk.status_code == 200 and len(r_chk.json()["data"]) >= 1
+
+    r_clm = await client.post(
+        "/api/v1/warranties/claims",
+        headers=adv_h,
+        json={"warranty_id": war_id, "mileage_at_claim": veh["current_odometer_km"] + 500, "issue_description": "Brake squeal comeback within coverage"},
+    )
+    assert r_clm.status_code == 201
+    clm_id = r_clm.json()["data"]["id"]
+
+    r_clm_app = await client.post(f"/api/v1/warranties/claims/{clm_id}/approve", headers=own_h)
+    assert r_clm_app.status_code == 200
+    assert r_clm_app.json()["data"]["claim_wo_number"].startswith("WO-")
+
+    # FR-106 / BR-BIL-05 & SoD: Create invoice, collect payment, create & approve/post refund
+    custs = (await client.get("/api/v1/customers", headers=adv_h)).json()["data"]
+    r_inv = await client.post(
+        "/api/v1/invoices",
+        headers=cash_h,
+        json={
+            "customer_id": custs[0]["id"],
+            "items": [{"item_type": "SERVICE", "description_en": "Diagnostic Check", "quantity": 1, "unit_price_usd": 40.0}],
+        },
+    )
+    assert r_inv.status_code == 201
+    inv_id = r_inv.json()["data"]["id"]
+    total = r_inv.json()["data"]["grand_total_usd"]
+    assert (await client.post(f"/api/v1/invoices/{inv_id}/payments", headers=cash_h, json={"method": "CASH_USD", "currency": "USD", "amount_native": total})).status_code == 201
+
+    r_rfd = await client.post(
+        "/api/v1/payments/refunds",
+        headers=cash_h,
+        json={"invoice_id": inv_id, "amount_usd": 10.0, "method": "CASH_USD", "currency": "USD", "reason": "Goodwill service fee adjustment"},
+    )
+    assert r_rfd.status_code == 201
+    rfd_id = r_rfd.json()["data"]["id"]
+    assert (await client.post(f"/api/v1/payments/refunds/{rfd_id}/approve", headers=acc_h)).status_code == 200
+    assert (await client.post(f"/api/v1/payments/refunds/{rfd_id}/post", headers=acc_h)).status_code == 200
+
+    # RPT-01..24 catalog + balanced Accounting Journal Export (Appendix F)
+    r_cat = await client.get("/api/v1/reports", headers=acc_h)
+    assert r_cat.status_code == 200 and len(r_cat.json()["data"]) == 24
+
+    r_jnl = await client.get("/api/v1/reports/accounting-journal", headers=acc_h)
+    assert r_jnl.status_code == 200
+    assert r_jnl.json()["data"]["balanced"] is True
+
+    # FR-016: Customer Statement PDF + BR-EXP-01 Expense Approval + SoD + Pay
+    r_stmt = await client.get(f"/api/v1/customers/{custs[0]['id']}/statement", headers=adv_h)
+    assert r_stmt.status_code == 200 and r_stmt.content.startswith(b"%PDF")
+
+    r_exp = await client.post(
+        "/api/v1/expenses",
+        headers=acc_h,
+        json={"category": "UTILITIES", "payee_vendor": "EDC Phnom Penh", "description": "Electricity Bill", "amount_usd": 120.0, "status": "SUBMITTED"},
+    )
+    assert r_exp.status_code == 201 and r_exp.json()["data"]["status"] == "SUBMITTED"
+    exp_id = r_exp.json()["data"]["id"]
+    # SoD: submitter (accountant) cannot approve own expense -> 409
+    assert (await client.post(f"/api/v1/expenses/{exp_id}/approve", headers=acc_h)).status_code == 409
+    # Owner approves and marks paid
+    assert (await client.post(f"/api/v1/expenses/{exp_id}/approve", headers=own_h)).status_code == 200
+    assert (await client.post(f"/api/v1/expenses/{exp_id}/pay", headers=acc_h)).status_code == 200
+    assert (await client.post(f"/api/v1/expenses/{exp_id}/pay", headers=acc_h)).status_code == 400
+
+    # FR-092 / FR-105 / UI-IAM-04: PO PDF, Void Payment, and Account login-history + catalogs
+    pos = (await client.get("/api/v1/purchase-orders", headers=own_h)).json()["data"]
+    if pos:
+        r_po_pdf = await client.get(f"/api/v1/purchase-orders/{pos[0]['id']}/pdf", headers=own_h)
+        assert r_po_pdf.status_code == 200 and r_po_pdf.content.startswith(b"%PDF")
+
+    r_pay_new = await client.post(
+        "/api/v1/invoices",
+        headers=cash_h,
+        json={"customer_id": custs[0]["id"], "items": [{"item_type": "SERVICE", "description_en": "Void Test", "quantity": 1, "unit_price_usd": 25.0}]},
+    )
+    assert r_pay_new.status_code == 201
+    inv2_id = r_pay_new.json()["data"]["id"]
+    inv2_tot = r_pay_new.json()["data"]["grand_total_usd"]
+    assert (await client.post(f"/api/v1/invoices/{inv2_id}/payments", headers=cash_h, json={"method": "CASH_USD", "currency": "USD", "amount_native": inv2_tot})).status_code == 201
+    pays = (await client.get("/api/v1/payments", headers=acc_h)).json()["data"]
+    latest_pay = [p for p in pays if p["invoice_id"] == inv2_id][0]
+    r_void = await client.post(f"/api/v1/payments/{latest_pay['id']}/void", headers=acc_h, json={"reason": "Cashier typo test"})
+    assert r_void.status_code == 200 and r_void.json()["data"]["is_voided"] is True
+
+    assert (await client.get("/api/v1/auth/login-history", headers=adv_h)).status_code == 200
+    assert (await client.post("/api/v1/vehicles/makes/catalog", headers=adv_h, json={"make_name": "Lexus", "country": "Japan", "model_name": "RX350", "vehicle_type": "SUV"})).status_code == 201
+    assert (await client.post("/api/v1/inspections/templates", headers=adv_h, json={"code": "HYBRID-30", "name_en": "Hybrid Battery & Brake Check", "sections": ["HV Battery", "Brakes"]})).status_code == 201
+
+    # FR-075 / FR-143 / FR-146 / UI-AUT-02: Warehouses, Customer Return, System Health/Backup, Password Reset
+    r_wh = await client.post("/api/v1/warehouses", headers=own_h, json={"code": "BAY-SUB", "name_en": "Express Bay Sub-Store"})
+    assert r_wh.status_code == 201
+    wh_id = r_wh.json()["data"]["id"]
+    parts_list = (await client.get("/api/v1/spare-parts", headers=own_h)).json()["data"]
+    assert (await client.post("/api/v1/inventory/customer-returns", headers=own_h, json={"warehouse_id": wh_id, "part_id": parts_list[0]["id"], "quantity": 1, "notes": "Unused return"})).status_code == 201
+
+    r_hlth = await client.get("/api/v1/system/health", headers=own_h)
+    assert r_hlth.status_code == 200 and r_hlth.json()["data"]["database"] == "healthy"
+    r_bkp = await client.get("/api/v1/system/backup/export", headers=own_h)
+    assert r_bkp.status_code == 200 and b"customers" in r_bkp.content
+
+    r_rst = await client.post("/api/v1/auth/password-reset/request", json={"username_or_email": "mechanic"})
+    assert r_rst.status_code == 200 and r_rst.json()["data"].get("reset_token")
+    tok = r_rst.json()["data"]["reset_token"]
+    assert (await client.post("/api/v1/auth/password-reset/confirm", json={"token": tok, "new_password": "Mech@2026!"})).status_code == 200
+
+    # FR-144: Bulk CSV Data Import
+    r_imp = await client.post(
+        "/api/v1/system/import/csv",
+        headers=own_h,
+        json={"entity_type": "CUSTOMERS", "csv_text": "name_en,phone_primary,customer_type\nCSV Import Cust,012776655,INDIVIDUAL"},
+    )
+    assert r_imp.status_code == 200 and r_imp.json()["data"]["created"] == 1
+
+    # Phase 1 Foundations: FR-129 TOTP MFA, FR-134 Sessions, FR-151 Attachments, FR-150 Retry, FR-140 Sequence, FR-146 Jobs
+    from app.core.security import generate_totp_code
+
+    r_mfa_setup = await client.post("/api/v1/auth/mfa/setup", headers=own_h)
+    assert r_mfa_setup.status_code == 200
+    secret = r_mfa_setup.json()["data"]["secret"]
+    code = generate_totp_code(secret)
+    assert (await client.post("/api/v1/auth/mfa/enable", headers=own_h, json={"code": code})).status_code == 200
+
+    r_mfa_challenge = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "Admin@2026!"})
+    assert r_mfa_challenge.status_code == 200 and r_mfa_challenge.json()["data"]["mfa_required"] is True
+
+    r_mfa_login = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "Admin@2026!", "totp_code": generate_totp_code(secret)})
+    assert r_mfa_login.status_code == 200 and r_mfa_login.json()["data"]["access_token"]
+    assert (await client.post("/api/v1/auth/mfa/disable", headers=own_h, json={"password": "Admin@2026!"})).status_code == 200
+
+    r_sess = await client.get("/api/v1/auth/sessions", headers=own_h)
+    assert r_sess.status_code == 200 and len(r_sess.json()["data"]) >= 1
+    assert (await client.delete(f"/api/v1/auth/sessions/{r_sess.json()['data'][0]['id']}", headers=own_h)).status_code == 200
+
+    r_att = await client.post(
+        "/api/v1/attachments",
+        headers=own_h,
+        data={"entity_type": "INSPECTION", "entity_id": "test-insp"},
+        files={"file": ("check.png", b"\x89PNG\r\n\x1a\nfakeimg", "image/png")},
+    )
+    assert r_att.status_code == 201 and r_att.json()["data"]["url"]
+    assert (await client.get(r_att.json()["data"]["url"], headers=own_h)).status_code == 200
+
+    r_delivs = (await client.get("/api/v1/notifications/deliveries", headers=own_h)).json()["data"]
+    if r_delivs:
+        assert (await client.post(f"/api/v1/notifications/deliveries/{r_delivs[0]['id']}/retry", headers=own_h)).status_code == 200
+
+    seqs = (await client.get("/api/v1/system/health", headers=own_h)).json()["data"]["sequences"]
+    if seqs:
+        assert (await client.patch(f"/api/v1/system/sequences/{seqs[0]['id']}", headers=own_h, json={"last_number": seqs[0]["last_number"] + 1})).status_code == 200
+
+    r_job = await client.post("/api/v1/system/jobs/run", headers=own_h)
+    assert r_job.status_code == 200 and r_job.json()["data"]["status"] == "SUCCESS"
+
+

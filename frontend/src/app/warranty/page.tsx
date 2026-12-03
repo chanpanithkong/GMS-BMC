@@ -1,0 +1,386 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { ShieldCheck, FileDown, Search, Plus, Ban, CheckCircle, XCircle, Wrench } from "lucide-react";
+import Link from "next/link";
+import { useAuth } from "@/components/auth-provider";
+import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+
+interface WarrantyRow {
+  id: string;
+  warranty_no: string;
+  license_plate: string;
+  vehicle_label: string;
+  customer_name: string;
+  coverage_type: string;
+  coverage_notes: string;
+  warranty_days: number;
+  start_date: string;
+  end_date: string;
+  start_odometer_km: number;
+  mileage_limit_km: number;
+  max_odometer_km: number;
+  status: string;
+  claims_count: number;
+}
+
+interface ClaimRow {
+  id: string;
+  claim_no: string;
+  warranty_id: string;
+  warranty_no: string;
+  license_plate: string;
+  customer_name: string;
+  claim_date: string;
+  mileage_at_claim: number;
+  issue_description: string;
+  status: string;
+  claim_work_order_id?: string | null;
+  cost_usd: number;
+}
+
+interface VehicleOpt {
+  id: string;
+  license_plate: string;
+  make: string;
+  model: string;
+  current_odometer_km: number;
+}
+
+export default function WarrantyPage() {
+  const { tr, can } = useAuth();
+  const [tab, setTab] = useState<"warranties" | "claims" | "check">("warranties");
+  const [warranties, setWarranties] = useState<WarrantyRow[]>([]);
+  const [claims, setClaims] = useState<ClaimRow[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
+  const [q, setQ] = useState("");
+  const [checkQuery, setCheckQuery] = useState("");
+  const [checkResults, setCheckResults] = useState<WarrantyRow[] | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [claimTarget, setClaimTarget] = useState<WarrantyRow | null>(null);
+  const [err, setErr] = useState("");
+
+  const [form, setForm] = useState({
+    vehicle_id: "",
+    coverage_type: "WORKMANSHIP",
+    coverage_notes: "",
+    warranty_days: "180",
+    mileage_limit_km: "10000",
+  });
+  const [claimForm, setClaimForm] = useState({ mileage_at_claim: "", issue_description: "", supplier_claim_ref: "" });
+
+  const wPager = usePagination(warranties);
+  const cPager = usePagination(claims);
+
+  const load = useCallback(async () => {
+    const [w, c, v] = await Promise.all([
+      apiFetch<WarrantyRow[]>(`/warranties${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+      apiFetch<ClaimRow[]>("/warranties/claims"),
+      apiFetch<VehicleOpt[]>("/vehicles"),
+    ]);
+    setWarranties(w);
+    setClaims(c);
+    setVehicles(v);
+  }, [q]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/warranties", {
+        method: "POST",
+        body: JSON.stringify({
+          ...form,
+          warranty_days: Number(form.warranty_days),
+          mileage_limit_km: Number(form.mileage_limit_km),
+        }),
+      });
+      setCreateOpen(false);
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to register warranty");
+    }
+  };
+
+  const handleCheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkQuery.trim()) return;
+    const res = await apiFetch<WarrantyRow[]>(`/warranties/check?q=${encodeURIComponent(checkQuery)}`);
+    setCheckResults(res);
+  };
+
+  const handleVoid = async (w: WarrantyRow) => {
+    const reason = window.prompt("Void reason (min 5 chars):");
+    if (!reason || reason.length < 5) return;
+    await apiFetch(`/warranties/${w.id}/void`, { method: "POST", body: JSON.stringify({ reason }) });
+    await load();
+  };
+
+  const submitClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!claimTarget) return;
+    setErr("");
+    try {
+      await apiFetch("/warranties/claims", {
+        method: "POST",
+        body: JSON.stringify({
+          warranty_id: claimTarget.id,
+          mileage_at_claim: Number(claimForm.mileage_at_claim),
+          issue_description: claimForm.issue_description,
+          supplier_claim_ref: claimForm.supplier_claim_ref || undefined,
+        }),
+      });
+      setClaimTarget(null);
+      setTab("claims");
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Claim rejected");
+    }
+  };
+
+  const approveClaim = async (id: string) => {
+    const res = await apiFetch<{ claim_wo_number: string }>(`/warranties/claims/${id}/approve`, { method: "POST" });
+    alert(`Warranty Claim approved. Created zero-price Work Order ${res.claim_wo_number}`);
+    await load();
+  };
+
+  const rejectClaim = async (id: string) => {
+    const reason = window.prompt("Rejection reason:", "Outside warranty terms");
+    if (!reason) return;
+    await apiFetch(`/warranties/claims/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+    await load();
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={tr("Warranty & Claims")}
+        subtitle="Workmanship & parts warranties, coverage lookup, comeback claims & zero-price warranty work orders (M15)"
+        action={
+          <div className="flex gap-2">
+            <Link href="/warranty/maintenance">
+              <Button variant="outline">{tr("Maintenance Reminders")}</Button>
+            </Link>
+            {can("warranty", "create") && (
+              <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" /> {tr("Register Warranty")}
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant={tab === "warranties" ? "primary" : "outline"} onClick={() => setTab("warranties")}>
+          {tr("Warranties")} ({warranties.length})
+        </Button>
+        <Button size="sm" variant={tab === "claims" ? "primary" : "outline"} onClick={() => setTab("claims")}>
+          {tr("Warranty Claims")} ({claims.length})
+        </Button>
+        <Button size="sm" variant={tab === "check" ? "primary" : "outline"} onClick={() => setTab("check")}>
+          <Search className="h-3.5 w-3.5" /> {tr("Check Coverage")}
+        </Button>
+      </div>
+
+      {tab === "warranties" && (
+        <Card className="p-4">
+          <div className="mb-4 relative max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder={tr("Search warranty #, plate, customer...")} value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                  <th className="py-3 px-2">{tr("Warranty #")}</th>
+                  <th className="py-3 px-2">{tr("Vehicle / Customer")}</th>
+                  <th className="py-3 px-2">{tr("Coverage")}</th>
+                  <th className="py-3 px-2">{tr("Valid Dates")}</th>
+                  <th className="py-3 px-2">{tr("Mileage Cap")}</th>
+                  <th className="py-3 px-2">{tr("Status")}</th>
+                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {wPager.pagedItems.map((w) => (
+                  <tr key={w.id} className="hover:bg-muted/40">
+                    <td className="py-3 px-2 font-mono text-xs font-bold">{w.warranty_no}</td>
+                    <td className="py-3 px-2">
+                      <div className="font-mono font-semibold text-primary">{w.license_plate}</div>
+                      <div className="text-xs text-muted-foreground">{w.customer_name}</div>
+                    </td>
+                    <td className="py-3 px-2">
+                      <Badge tone="blue">{w.coverage_type}</Badge>
+                      <div className="text-xs text-muted-foreground mt-0.5 max-w-xs truncate">{w.coverage_notes}</div>
+                    </td>
+                    <td className="py-3 px-2 text-xs font-mono">{w.start_date} → {w.end_date}</td>
+                    <td className="py-3 px-2 text-xs font-mono">{w.max_odometer_km.toLocaleString()} km</td>
+                    <td className="py-3 px-2"><Badge tone={statusTone(w.status)}>{w.status}</Badge></td>
+                    <td className="py-3 px-2 text-right space-x-1">
+                      <Button size="sm" variant="outline" onClick={() => downloadFile(`/warranties/${w.id}/pdf`, `${w.warranty_no}.pdf`)}>
+                        <FileDown className="h-3.5 w-3.5" /> PDF
+                      </Button>
+                      {w.status === "ACTIVE" && can("warranty", "create") && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setClaimTarget(w);
+                            setClaimForm({ mileage_at_claim: String(w.start_odometer_km + 500), issue_description: "", supplier_claim_ref: "" });
+                            setErr("");
+                          }}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" /> {tr("Claim")}
+                        </Button>
+                      )}
+                      {w.status === "ACTIVE" && can("warranty", "cancel") && (
+                        <Button size="sm" variant="ghost" onClick={() => handleVoid(w)}>
+                          <Ban className="h-3.5 w-3.5 text-rose-600" />
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar page={wPager.page} totalPages={wPager.totalPages} totalItems={wPager.totalItems} pageSize={wPager.pageSize} onPageChange={wPager.setPage} onPageSizeChange={wPager.setPageSize} />
+        </Card>
+      )}
+
+      {tab === "claims" && (
+        <Card className="p-4">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                  <th className="py-3 px-2">{tr("Claim #")}</th>
+                  <th className="py-3 px-2">{tr("Warranty #")}</th>
+                  <th className="py-3 px-2">{tr("Vehicle / Customer")}</th>
+                  <th className="py-3 px-2">{tr("Mileage")}</th>
+                  <th className="py-3 px-2">{tr("Issue")}</th>
+                  <th className="py-3 px-2">{tr("Cost ($)")}</th>
+                  <th className="py-3 px-2">{tr("Status")}</th>
+                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {cPager.pagedItems.map((c) => (
+                  <tr key={c.id} className="hover:bg-muted/40">
+                    <td className="py-3 px-2 font-mono text-xs font-bold">{c.claim_no}</td>
+                    <td className="py-3 px-2 font-mono text-xs">{c.warranty_no}</td>
+                    <td className="py-3 px-2">
+                      <div className="font-mono font-semibold text-primary">{c.license_plate}</div>
+                      <div className="text-xs text-muted-foreground">{c.customer_name}</div>
+                    </td>
+                    <td className="py-3 px-2 font-mono text-xs">{c.mileage_at_claim.toLocaleString()} km</td>
+                    <td className="py-3 px-2 text-xs max-w-xs">{c.issue_description}</td>
+                    <td className="py-3 px-2 font-medium">{formatUSD(c.cost_usd)}</td>
+                    <td className="py-3 px-2"><Badge tone={statusTone(c.status)}>{c.status}</Badge></td>
+                    <td className="py-3 px-2 text-right space-x-1">
+                      {c.status === "OPEN" && can("warranty", "approve") && (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => approveClaim(c.id)}>
+                            <CheckCircle className="h-3.5 w-3.5" /> {tr("Approve")}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => rejectClaim(c.id)}>
+                            <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                          </Button>
+                        </>
+                      )}
+                      {c.claim_work_order_id && (
+                        <Link href="/work-orders">
+                          <Button size="sm" variant="outline"><Wrench className="h-3.5 w-3.5" /> WO</Button>
+                        </Link>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar page={cPager.page} totalPages={cPager.totalPages} totalItems={cPager.totalItems} pageSize={cPager.pageSize} onPageChange={cPager.setPage} onPageSizeChange={cPager.setPageSize} />
+        </Card>
+      )}
+
+      {tab === "check" && (
+        <Card className="p-5 space-y-4">
+          <form onSubmit={handleCheck} className="flex flex-wrap gap-3 max-w-xl">
+            <Input value={checkQuery} onChange={(e) => setCheckQuery(e.target.value)} placeholder="Enter License Plate, VIN, or Warranty #..." required />
+            <Button type="submit" variant="secondary"><Search className="h-4 w-4" /> {tr("Check Coverage")}</Button>
+          </form>
+          {checkResults && (
+            <div className="space-y-2">
+              {checkResults.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No warranties found matching &ldquo;{checkQuery}&rdquo;.</p>
+              ) : (
+                checkResults.map((w) => (
+                  <div key={w.id} className="flex items-center justify-between rounded-lg border border-border p-3">
+                    <div>
+                      <div className="font-mono text-sm font-bold">{w.warranty_no} · {w.license_plate}</div>
+                      <div className="text-xs text-muted-foreground">{w.coverage_notes} · Expires {w.end_date} / {w.max_odometer_km.toLocaleString()} km</div>
+                    </div>
+                    <Badge tone={statusTone(w.status)}>{w.status}</Badge>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register Manual Warranty">
+        <form onSubmit={handleCreate} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
+            <Select value={form.vehicle_id} onChange={(e) => setForm({ ...form, vehicle_id: e.target.value })} required>
+              <option value="">Select Vehicle...</option>
+              {vehicles.map((v) => <option key={v.id} value={v.id}>{v.license_plate} — {v.make} {v.model}</option>)}
+            </Select>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Select value={form.coverage_type} onChange={(e) => setForm({ ...form, coverage_type: e.target.value })}>
+              <option value="WORKMANSHIP">Workmanship</option>
+              <option value="PARTS">Parts Only</option>
+              <option value="COMPREHENSIVE">Comprehensive</option>
+            </Select>
+            <Input type="number" value={form.warranty_days} onChange={(e) => setForm({ ...form, warranty_days: e.target.value })} placeholder="Days (180)" required />
+            <Input type="number" value={form.mileage_limit_km} onChange={(e) => setForm({ ...form, mileage_limit_km: e.target.value })} placeholder="Km Cap" required />
+          </div>
+          <Input value={form.coverage_notes} onChange={(e) => setForm({ ...form, coverage_notes: e.target.value })} placeholder="Coverage description..." required />
+          {err && <p className="text-xs text-rose-600">{err}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="secondary">Save Warranty</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(claimTarget)} onClose={() => setClaimTarget(null)} title={`Submit Warranty Claim — ${claimTarget?.warranty_no}`}>
+        <form onSubmit={submitClaim} className="space-y-3">
+          <div className="rounded-lg bg-muted/40 p-3 text-xs">
+            Max Valid Odometer: <b>{claimTarget?.max_odometer_km.toLocaleString()} km</b> · Valid Until: <b>{claimTarget?.end_date}</b>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Odometer at Claim (km)*</label>
+            <Input type="number" value={claimForm.mileage_at_claim} onChange={(e) => setClaimForm({ ...claimForm, mileage_at_claim: e.target.value })} required />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Comeback Issue Description*</label>
+            <Input value={claimForm.issue_description} onChange={(e) => setClaimForm({ ...claimForm, issue_description: e.target.value })} required />
+          </div>
+          {err && <p className="text-xs text-rose-600">{err}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setClaimTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="secondary">Submit Claim</Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

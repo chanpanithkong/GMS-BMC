@@ -31,11 +31,16 @@ interface DashboardSummary {
     mtd_revenue_usd: number | null;
     mtd_revenue_khr: number | null;
     outstanding_receivables_usd: number | null;
+    period_expenses_usd?: number | null;
+    net_profit_usd?: number | null;
+    expiring_warranties_count?: number;
     low_stock_alert_count: number;
     exchange_rate_khr: number;
   };
   revenue_chart: { month: string; revenue: number; expense: number }[];
   category_mix: { name: string; value: number }[];
+  top_vehicles?: { vehicle_id: string; license_plate: string; vehicle_label: string; customer_name: string; visits: number }[];
+  expiring_warranties?: { id: string; warranty_no: string; license_plate: string; end_date: string }[];
   low_stock_alerts: {
     spare_part_id: string;
     sku: string;
@@ -294,6 +299,63 @@ export default function DashboardPage() {
             </ul>
           </Section>
         )}
+      </div>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <Section
+          title={tr("Top serviced vehicles")}
+          description={tr("Most frequent workshop visits across the past year")}
+          flush
+          actions={
+            <Link href="/vehicles" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline khmer-safe">
+              {tr("Vehicles")} <ArrowRight className="size-3.5" />
+            </Link>
+          }
+        >
+          <ul className="divide-y divide-border">
+            {(data.top_vehicles ?? []).map((v) => (
+              <li key={v.vehicle_id} className="flex items-center justify-between px-5 py-2.5 text-sm hover:bg-muted/40">
+                <div>
+                  <span className="font-mono font-bold text-primary">{v.license_plate}</span>
+                  <span className="ml-2 text-foreground">{v.vehicle_label}</span>
+                  <div className="text-xs text-muted-foreground">{v.customer_name}</div>
+                </div>
+                <Badge tone="slate">{v.visits} visits</Badge>
+              </li>
+            ))}
+          </ul>
+        </Section>
+
+        <Section
+          title={tr("Expiring warranties & period summary")}
+          description={
+            !data.role_scoped_restricted && data.kpis.net_profit_usd !== undefined && data.kpis.net_profit_usd !== null
+              ? `OpEx: ${formatUSD(data.kpis.period_expenses_usd ?? 0)} · Net Profit: ${formatUSD(data.kpis.net_profit_usd)}`
+              : tr("Active warranties expiring within 30 days")
+          }
+          flush
+          actions={
+            <Link href="/warranty" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline khmer-safe">
+              {tr("Warranty & Claims")} <ArrowRight className="size-3.5" />
+            </Link>
+          }
+        >
+          {(data.expiring_warranties ?? []).length === 0 ? (
+            <div className="px-5 py-8 text-sm text-muted-foreground">{tr("No warranties expiring in the next 30 days.")}</div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {(data.expiring_warranties ?? []).map((w) => (
+                <li key={w.id} className="flex items-center justify-between px-5 py-2.5 text-sm hover:bg-muted/40">
+                  <div>
+                    <span className="font-mono text-xs font-bold">{w.warranty_no}</span>
+                    <span className="ml-2 font-mono text-primary font-semibold">{w.license_plate}</span>
+                  </div>
+                  <Badge tone="amber">{w.end_date}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
       </div>
     </>
   );

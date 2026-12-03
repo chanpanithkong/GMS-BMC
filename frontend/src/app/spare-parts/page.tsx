@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, Barcode } from "lucide-react";
+import { Plus, Search, Barcode, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -29,6 +29,7 @@ export default function SparePartsPage() {
   const [q, setQ] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [form, setForm] = useState({
     sku: "",
@@ -55,25 +56,61 @@ export default function SparePartsPage() {
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      await apiFetch("/spare-parts", {
-        method: "POST",
-        body: JSON.stringify({
-          ...form,
-          wac_cost_usd: Number(form.wac_cost_usd),
-          selling_price_usd: Number(form.selling_price_usd),
-          min_stock_level: Number(form.min_stock_level),
-          initial_stock_qty: Number(form.initial_stock_qty),
-        }),
-      });
+      if (editingId) {
+        await apiFetch(`/spare-parts/${editingId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            barcode: form.barcode || undefined,
+            name_en: form.name_en,
+            name_km: form.name_km || undefined,
+            category: form.category,
+            uom: form.uom,
+            selling_price_usd: Number(form.selling_price_usd),
+            min_stock_level: Number(form.min_stock_level),
+            bin_location: form.bin_location || undefined,
+          }),
+        });
+      } else {
+        await apiFetch("/spare-parts", {
+          method: "POST",
+          body: JSON.stringify({
+            ...form,
+            wac_cost_usd: Number(form.wac_cost_usd),
+            selling_price_usd: Number(form.selling_price_usd),
+            min_stock_level: Number(form.min_stock_level),
+            initial_stock_qty: Number(form.initial_stock_qty),
+          }),
+        });
+      }
       setOpen(false);
+      setEditingId(null);
       await load();
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Failed to save part");
     }
+  };
+
+  const openEdit = (p: PartRow) => {
+    setEditingId(p.id);
+    setForm({
+      sku: p.sku,
+      barcode: p.barcode || "",
+      name_en: p.name_en,
+      name_km: p.name_km || "",
+      category: p.category,
+      uom: p.uom,
+      wac_cost_usd: String(p.wac_cost_usd),
+      selling_price_usd: String(p.selling_price_usd),
+      min_stock_level: String(p.min_stock_level),
+      bin_location: p.bin_location || "",
+      initial_stock_qty: "0",
+    });
+    setErr("");
+    setOpen(true);
   };
 
   return (
@@ -83,7 +120,26 @@ export default function SparePartsPage() {
         subtitle="Master SKU catalog, EAN-13/Code-128 barcode lookup, WAC cost & reorder thresholds"
         action={
           can("spare_parts", "create") && (
-            <Button variant="secondary" onClick={() => setOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingId(null);
+                setForm({
+                  sku: "",
+                  barcode: "",
+                  name_en: "",
+                  name_km: "",
+                  category: "Filters",
+                  uom: "PCS",
+                  wac_cost_usd: "10.00",
+                  selling_price_usd: "18.00",
+                  min_stock_level: "5",
+                  bin_location: "A-01-01",
+                  initial_stock_qty: "10",
+                });
+                setOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" /> {tr("Register Spare Part")}
             </Button>
           )
@@ -119,6 +175,7 @@ export default function SparePartsPage() {
                 <th className="py-3 px-2">{tr("Sell Price")}</th>
                 <th className="py-3 px-2">{tr("Stock")}</th>
                 <th className="py-3 px-2">{tr("Status")}</th>
+                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -142,6 +199,13 @@ export default function SparePartsPage() {
                   <td className="py-3 px-2">
                     {p.is_low_stock ? <Badge tone="rose">LOW STOCK</Badge> : <Badge tone="emerald">OK</Badge>}
                   </td>
+                  <td className="py-3 px-2 text-right">
+                    {can("spare_parts", "update") && (
+                      <Button size="sm" variant="outline" onClick={() => openEdit(p)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -157,12 +221,12 @@ export default function SparePartsPage() {
         />
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Register Spare Part">
-        <form onSubmit={handleCreate} className="space-y-3">
+      <Modal open={open} onClose={() => { setOpen(false); setEditingId(null); }} title={editingId ? tr("Edit Spare Part") : "Register Spare Part"}>
+        <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">SKU*</label>
-              <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="FLT-TOY-999" required />
+              <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="FLT-TOY-999" disabled={Boolean(editingId)} required />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Barcode</label>

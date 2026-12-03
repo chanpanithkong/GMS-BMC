@@ -66,7 +66,7 @@ def render_document_pdf(
         headers_html = "".join(f"<th>{h}</th>" for h in headers)
         meta_html = "".join(f"<div><strong>{k}:</strong> {v}</div>" for k, v in meta_lines)
         totals_html = "".join(f"<div class='tot'><span>{k}</span><span>{v}</span></div>" for k, v in totals)
-        width_css = "80mm" if paper_size.upper() == "80MM" else "210mm"
+        width_css = "80mm" if paper_size.upper() == "80MM" else ("148mm" if paper_size.upper() == "A5" else "210mm")
         html = f"""
         <html><head><meta charset="utf-8"><style>
         @page {{ size: {width_css} auto; margin: 10mm; }}
@@ -91,10 +91,10 @@ def render_document_pdf(
     except Exception:
         pass
 
-    fmt = (80, 220) if paper_size.upper() == "80MM" else "A4"
+    fmt = (80, 220) if paper_size.upper() == "80MM" else ("A5" if paper_size.upper() == "A5" else "A4")
     pdf, font_name = _create_fpdf("P", fmt)
     pdf.add_page()
-    usable_w = 64 if paper_size.upper() == "80MM" else 186
+    usable_w = 64 if paper_size.upper() == "80MM" else (128 if paper_size.upper() == "A5" else 186)
 
     pdf.set_font(font_name, "B", 12 if paper_size.upper() == "80MM" else 15)
     pdf.cell(usable_w, 7, _write_text(pdf, font_name, garage_name), ln=True)

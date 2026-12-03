@@ -24,7 +24,10 @@ export default function ReportsPage() {
   const [catalog, setCatalog] = useState<ReportCatalogItem[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>("revenue-summary");
   const [preview, setPreview] = useState<ReportPreview | null>(null);
+  const [journal, setJournal] = useState<{ total_debit_usd: number; total_credit_usd: number; balanced: boolean; lines: { date: string; source: string; account: string; debit: number; credit: number }[] } | null>(null);
+  const [showJournal, setShowJournal] = useState(false);
   const reportPager = usePagination(preview?.rows ?? []);
+  const jPager = usePagination(journal?.lines ?? []);
 
   useEffect(() => {
     apiFetch<ReportCatalogItem[]>("/reports").then(setCatalog);
@@ -39,8 +42,61 @@ export default function ReportsPage() {
     <div className="space-y-5">
       <PageHeader
         title={t.nav.reports}
-        subtitle="All 14 standardized operational, inventory, CRM & dual-currency financial reports (PDF & Excel)"
+        subtitle="All 24 standardized operational, inventory, warranty, CRM & dual-currency financial reports (PDF & Excel)"
+        action={
+          <Button
+            variant={showJournal ? "primary" : "outline"}
+            onClick={async () => {
+              const next = !showJournal;
+              setShowJournal(next);
+              if (next && !journal) {
+                setJournal(await apiFetch("/reports/accounting-journal"));
+              }
+            }}
+          >
+            {tr("Accounting Journal")}
+          </Button>
+        }
       />
+
+      {showJournal && journal && (
+        <Card className="p-5 space-y-3 border-primary/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-foreground">Balanced Daily Accounting Journal (Appendix F)</h2>
+              <p className="text-xs text-muted-foreground">
+                Total Debit: ${journal.total_debit_usd.toLocaleString()} · Total Credit: ${journal.total_credit_usd.toLocaleString()} · Balanced:{" "}
+                <b>{journal.balanced ? "YES" : "NO"}</b>
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border bg-muted/40 font-semibold uppercase text-muted-foreground">
+                  <th className="py-2 px-3">Date</th>
+                  <th className="py-2 px-3">Source</th>
+                  <th className="py-2 px-3">Account</th>
+                  <th className="py-2 px-3 text-right">Debit ($)</th>
+                  <th className="py-2 px-3 text-right">Credit ($)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {jPager.pagedItems.map((l, i) => (
+                  <tr key={i}>
+                    <td className="py-2 px-3 font-mono">{l.date}</td>
+                    <td className="py-2 px-3 font-mono font-semibold">{l.source}</td>
+                    <td className="py-2 px-3">{l.account}</td>
+                    <td className="py-2 px-3 text-right font-mono">{l.debit > 0 ? l.debit.toFixed(2) : "-"}</td>
+                    <td className="py-2 px-3 text-right font-mono">{l.credit > 0 ? l.credit.toFixed(2) : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar page={jPager.page} totalPages={jPager.totalPages} totalItems={jPager.totalItems} pageSize={jPager.pageSize} onPageChange={jPager.setPage} onPageSizeChange={jPager.setPageSize} />
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {catalog.map((rpt) => (

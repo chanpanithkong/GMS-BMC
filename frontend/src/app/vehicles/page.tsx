@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, ArrowRightLeft, History } from "lucide-react";
+import { Plus, Search, ArrowRightLeft, History, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -43,13 +43,21 @@ interface VehicleHistoryData {
   }[];
 }
 
+interface MakeCatalogOpt {
+  id: string;
+  name: string;
+  models: { id: string; name: string; vehicle_type: string }[];
+}
+
 export default function VehiclesPage() {
   const { t, tr, can } = useAuth();
   const [rows, setRows] = useState<VehicleRow[]>([]);
   const pager = usePagination(rows);
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
+  const [makesCatalog, setMakesCatalog] = useState<MakeCatalogOpt[]>([]);
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [transferTarget, setTransferTarget] = useState<VehicleRow | null>(null);
   const [newCustomerId, setNewCustomerId] = useState("");
   const [transferNotes, setTransferNotes] = useState("");
@@ -71,36 +79,66 @@ export default function VehiclesPage() {
   });
 
   const load = useCallback(async () => {
-    const [vehs, custs] = await Promise.all([
+    const [vehs, custs, mks] = await Promise.all([
       apiFetch<VehicleRow[]>(`/vehicles${q ? `?q=${encodeURIComponent(q)}` : ""}`),
       apiFetch<CustomerOption[]>("/customers"),
+      apiFetch<MakeCatalogOpt[]>("/vehicles/makes/catalog"),
     ]);
     setRows(vehs);
     setCustomers(custs);
+    setMakesCatalog(mks);
   }, [q]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      await apiFetch("/vehicles", {
-        method: "POST",
-        body: JSON.stringify({
-          ...form,
-          vin: form.vin || undefined,
-          manufacture_year: form.manufacture_year ? Number(form.manufacture_year) : undefined,
-          current_odometer_km: Number(form.current_odometer_km || 0),
-        }),
-      });
+      const payload = {
+        ...form,
+        vin: form.vin || undefined,
+        manufacture_year: form.manufacture_year ? Number(form.manufacture_year) : undefined,
+        current_odometer_km: Number(form.current_odometer_km || 0),
+      };
+      if (editingId) {
+        await apiFetch(`/vehicles/${editingId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch("/vehicles", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
       setCreateOpen(false);
+      setEditingId(null);
       await load();
     } catch (ex: unknown) {
-      setErr(ex instanceof Error ? ex.message : "Failed to register vehicle");
+      setErr(ex instanceof Error ? ex.message : "Failed to save vehicle");
     }
+  };
+
+  const openEdit = (v: VehicleRow) => {
+    setEditingId(v.id);
+    setForm({
+      customer_id: v.customer_id,
+      license_plate: v.license_plate,
+      vin: v.vin || "",
+      make: v.make,
+      model: v.model,
+      manufacture_year: v.manufacture_year ? String(v.manufacture_year) : "2022",
+      vehicle_type: v.vehicle_type,
+      fuel_type: v.fuel_type,
+      transmission: v.transmission,
+      color: v.color || "",
+      current_odometer_km: String(v.current_odometer_km),
+    });
+    setErr("");
+    setCreateOpen(true);
   };
 
   const handleTransfer = async (e: React.FormEvent) => {
@@ -126,7 +164,26 @@ export default function VehiclesPage() {
         subtitle="Cambodian license plate registry, VIN validation, odometer logs & lifetime service dossier"
         action={
           can("vehicles", "create") && (
-            <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingId(null);
+                setForm({
+                  customer_id: "",
+                  license_plate: "",
+                  vin: "",
+                  make: "",
+                  model: "",
+                  manufacture_year: "2022",
+                  vehicle_type: "SEDAN",
+                  fuel_type: "PETROL",
+                  transmission: "AUTOMATIC",
+                  color: "",
+                  current_odometer_km: "0",
+                });
+                setCreateOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" /> {tr("Register Vehicle")}
             </Button>
           )
@@ -174,6 +231,11 @@ export default function VehiclesPage() {
                   </td>
                   <td className="py-3 px-2 font-mono text-xs">{v.current_odometer_km.toLocaleString()} km</td>
                   <td className="py-3 px-2 text-right space-x-1.5">
+                    {can("vehicles", "update") && (
+                      <Button size="sm" variant="outline" onClick={() => openEdit(v)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => openHistory(v.id)}>
                       <History className="h-3.5 w-3.5" /> {tr("History")}
                     </Button>
@@ -198,20 +260,22 @@ export default function VehiclesPage() {
         />
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register Vehicle">
-        <form onSubmit={handleCreate} className="space-y-3">
+      <Modal open={createOpen} onClose={() => { setCreateOpen(false); setEditingId(null); }} title={editingId ? tr("Edit Vehicle") : "Register Vehicle"}>
+        <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Owner (Mandatory BR-001)*</label>
-              <Select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} required>
-                <option value="">Select Customer...</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.customer_code} — {c.name_en}
-                  </option>
-                ))}
-              </Select>
-            </div>
+            {!editingId && (
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">Owner (Mandatory BR-001)*</label>
+                <Select value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} required>
+                  <option value="">Select Customer...</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.customer_code} — {c.name_en}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">License Plate*</label>
               <Input value={form.license_plate} onChange={(e) => setForm({ ...form, license_plate: e.target.value })} placeholder="PP 2AB-1234" required />
@@ -222,11 +286,19 @@ export default function VehiclesPage() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Make*</label>
-              <Input value={form.make} onChange={(e) => setForm({ ...form, make: e.target.value })} placeholder="Toyota" required />
+              <Input list="makes-catalog-list" value={form.make} onChange={(e) => setForm({ ...form, make: e.target.value })} placeholder="Toyota" required />
+              <datalist id="makes-catalog-list">
+                {makesCatalog.map((m) => <option key={m.id} value={m.name} />)}
+              </datalist>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Model*</label>
-              <Input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Camry" required />
+              <Input list="models-catalog-list" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Camry" required />
+              <datalist id="models-catalog-list">
+                {(makesCatalog.find((m) => m.name.toLowerCase() === form.make.toLowerCase())?.models || []).map((md) => (
+                  <option key={md.id} value={md.name} />
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Year</label>

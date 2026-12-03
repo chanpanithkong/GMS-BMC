@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowLeftRight, SlidersHorizontal } from "lucide-react";
+import { ArrowLeftRight, SlidersHorizontal, RotateCcw, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -33,22 +33,29 @@ interface WarehouseOpt {
   id: string;
   code: string;
   name_en: string;
+  name_km?: string;
+  is_default?: boolean;
 }
 
 export default function InventoryPage() {
   const { t, tr, can } = useAuth();
-  const [tab, setTab] = useState<"stocks" | "ledger">("stocks");
+  const [tab, setTab] = useState<"stocks" | "ledger" | "warehouses">("stocks");
   const [stocks, setStocks] = useState<StockRow[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseOpt[]>([]);
   const stocksPager = usePagination(stocks);
   const ledgerPager = usePagination(ledger);
-  const [warehouses, setWarehouses] = useState<WarehouseOpt[]>([]);
+  const whPager = usePagination(warehouses);
   const [adjOpen, setAdjOpen] = useState(false);
   const [xferOpen, setXferOpen] = useState(false);
+  const [whOpen, setWhOpen] = useState(false);
+  const [retOpen, setRetOpen] = useState(false);
   const [err, setErr] = useState("");
 
   const [adjForm, setAdjForm] = useState({ warehouse_id: "", part_id: "", qty_delta: "1", reason_code: "COUNT_VARIANCE", notes: "" });
   const [xferForm, setXferForm] = useState({ from_warehouse_id: "", to_warehouse_id: "", part_id: "", quantity: "1", notes: "" });
+  const [whForm, setWhForm] = useState({ code: "", name_en: "", is_default: false });
+  const [retForm, setRetForm] = useState({ warehouse_id: "", part_id: "", quantity: "1", reference_no: "", notes: "" });
 
   const load = useCallback(async () => {
     const [st, lg, wh] = await Promise.all([
@@ -95,6 +102,35 @@ export default function InventoryPage() {
     }
   };
 
+  const handleCreateWh = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/warehouses", { method: "POST", body: JSON.stringify(whForm) });
+      setWhOpen(false);
+      setWhForm({ code: "", name_en: "", is_default: false });
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Warehouse save failed");
+    }
+  };
+
+  const handleCustReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/inventory/customer-returns", {
+        method: "POST",
+        body: JSON.stringify({ ...retForm, quantity: Number(retForm.quantity) }),
+      });
+      setRetOpen(false);
+      setRetForm({ warehouse_id: "", part_id: "", quantity: "1", reference_no: "", notes: "" });
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Customer return failed");
+    }
+  };
+
   const uniqueParts = Array.from(new Map(stocks.map((s) => [s.spare_part_id, s])).values());
 
   return (
@@ -103,7 +139,12 @@ export default function InventoryPage() {
         title={t.nav.inventory}
         subtitle="Multi-warehouse stock on-hand, immutable ledger movements, cycle-count adjustments & transfers"
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {can("inventory", "create") && (
+              <Button variant="outline" onClick={() => { setErr(""); setRetOpen(true); }}>
+                <RotateCcw className="h-4 w-4" /> {tr("Customer Return")}
+              </Button>
+            )}
             {can("inventory", "approve") && (
               <Button variant="outline" onClick={() => setAdjOpen(true)}>
                 <SlidersHorizontal className="h-4 w-4" /> {tr("Stock Adjustment")}
@@ -118,12 +159,15 @@ export default function InventoryPage() {
         }
       />
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === "stocks" ? "primary" : "outline"} onClick={() => setTab("stocks")}>
           Stock On-Hand ({stocks.length})
         </Button>
         <Button size="sm" variant={tab === "ledger" ? "primary" : "outline"} onClick={() => setTab("ledger")}>
           Immutable Stock Ledger ({ledger.length})
+        </Button>
+        <Button size="sm" variant={tab === "warehouses" ? "primary" : "outline"} onClick={() => setTab("warehouses")}>
+          {tr("Warehouses & Locations")} ({warehouses.length})
         </Button>
       </div>
 
@@ -153,7 +197,7 @@ export default function InventoryPage() {
               ))}
             </tbody>
           </table>
-        ) : (
+        ) : tab === "ledger" ? (
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
@@ -182,25 +226,41 @@ export default function InventoryPage() {
               ))}
             </tbody>
           </table>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex justify-end">
+              {can("inventory", "create") && (
+                <Button size="sm" variant="secondary" onClick={() => { setErr(""); setWhOpen(true); }}>
+                  <Plus className="h-3.5 w-3.5" /> {tr("Add Warehouse")}
+                </Button>
+              )}
+            </div>
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                  <th className="py-3 px-2">{tr("Code")}</th>
+                  <th className="py-3 px-2">{tr("Name")}</th>
+                  <th className="py-3 px-2">{tr("Default")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {whPager.pagedItems.map((w) => (
+                  <tr key={w.id}>
+                    <td className="py-3 px-2 font-mono text-xs font-bold">{w.code}</td>
+                    <td className="py-3 px-2 font-medium">{w.name_en}</td>
+                    <td className="py-3 px-2">{w.is_default ? <Badge tone="emerald">PRIMARY</Badge> : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {tab === "stocks" ? (
-          <PaginationBar
-            page={stocksPager.page}
-            totalPages={stocksPager.totalPages}
-            totalItems={stocksPager.totalItems}
-            pageSize={stocksPager.pageSize}
-            onPageChange={stocksPager.setPage}
-            onPageSizeChange={stocksPager.setPageSize}
-          />
+          <PaginationBar page={stocksPager.page} totalPages={stocksPager.totalPages} totalItems={stocksPager.totalItems} pageSize={stocksPager.pageSize} onPageChange={stocksPager.setPage} onPageSizeChange={stocksPager.setPageSize} />
+        ) : tab === "ledger" ? (
+          <PaginationBar page={ledgerPager.page} totalPages={ledgerPager.totalPages} totalItems={ledgerPager.totalItems} pageSize={ledgerPager.pageSize} onPageChange={ledgerPager.setPage} onPageSizeChange={ledgerPager.setPageSize} />
         ) : (
-          <PaginationBar
-            page={ledgerPager.page}
-            totalPages={ledgerPager.totalPages}
-            totalItems={ledgerPager.totalItems}
-            pageSize={ledgerPager.pageSize}
-            onPageChange={ledgerPager.setPage}
-            onPageSizeChange={ledgerPager.setPageSize}
-          />
+          <PaginationBar page={whPager.page} totalPages={whPager.totalPages} totalItems={whPager.totalItems} pageSize={whPager.pageSize} onPageChange={whPager.setPage} onPageSizeChange={whPager.setPageSize} />
         )}
       </Card>
 
@@ -253,6 +313,39 @@ export default function InventoryPage() {
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setXferOpen(false)}>Cancel</Button>
             <Button type="submit" variant="secondary">Execute Transfer</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={whOpen} onClose={() => setWhOpen(false)} title={tr("Add Warehouse")}>
+        <form onSubmit={handleCreateWh} className="space-y-3">
+          <Input placeholder="Code (e.g. WH-BAYS)*" value={whForm.code} onChange={(e) => setWhForm({ ...whForm, code: e.target.value })} required />
+          <Input placeholder="Warehouse Name (EN)*" value={whForm.name_en} onChange={(e) => setWhForm({ ...whForm, name_en: e.target.value })} required />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setWhOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Save")}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={retOpen} onClose={() => setRetOpen(false)} title={tr("Customer Part Return (Stock In)")}>
+        <form onSubmit={handleCustReturn} className="space-y-3">
+          <Select value={retForm.warehouse_id} onChange={(e) => setRetForm({ ...retForm, warehouse_id: e.target.value })} required>
+            <option value="">Select Warehouse...</option>
+            {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name_en}</option>)}
+          </Select>
+          <Select value={retForm.part_id} onChange={(e) => setRetForm({ ...retForm, part_id: e.target.value })} required>
+            <option value="">Select Spare Part...</option>
+            {uniqueParts.map((p) => <option key={p.spare_part_id} value={p.spare_part_id}>{p.sku} — {p.part_name_en}</option>)}
+          </Select>
+          <Input type="number" step="0.1" min="0.1" placeholder={tr("Qty")} value={retForm.quantity} onChange={(e) => setRetForm({ ...retForm, quantity: e.target.value })} required />
+          <Input placeholder="Invoice / Ref #" value={retForm.reference_no} onChange={(e) => setRetForm({ ...retForm, reference_no: e.target.value })} />
+          <Input placeholder={tr("Reason / Notes")} value={retForm.notes} onChange={(e) => setRetForm({ ...retForm, notes: e.target.value })} />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRetOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Post Return")}</Button>
           </div>
         </form>
       </Modal>

@@ -62,6 +62,21 @@ class StockTransferRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class WarehouseCreateRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=20)
+    name_en: str = Field(..., min_length=2, max_length=100)
+    name_km: Optional[str] = None
+    is_default: bool = False
+
+
+class CustomerReturnRequest(BaseModel):
+    warehouse_id: uuid.UUID
+    part_id: uuid.UUID
+    quantity: Decimal = Field(..., gt=0)
+    reference_no: Optional[str] = None
+    notes: Optional[str] = None
+
+
 @router.get("/warehouses")
 async def list_warehouses(
     current_user: CurrentUser = Depends(require_permission("spare_parts", "view")),
@@ -69,6 +84,27 @@ async def list_warehouses(
 ):
     whs = (await db.execute(select(Warehouse).where(Warehouse.is_active == True).order_by(Warehouse.code))).scalars().all()
     return ok([{"id": str(w.id), "code": w.code, "name_en": w.name_en, "name_km": w.name_km, "is_default": w.is_default} for w in whs])
+
+
+@router.post("/warehouses", status_code=201)
+async def create_warehouse(
+    payload: WarehouseCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("inventory", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    dup = (await db.execute(select(Warehouse).where(Warehouse.code == payload.code.strip().upper()))).scalar_one_or_none()
+    if dup:
+        raise conflict("ERR_DUPLICATE", f"Warehouse code {payload.code} already exists")
+    wh = Warehouse(
+        code=payload.code.strip().upper(),
+        name_en=payload.name_en.strip(),
+        name_km=payload.name_km,
+        is_default=payload.is_default,
+        is_active=True,
+    )
+    db.add(wh)
+    await db.commit()
+    return ok({"id": str(wh.id), "code": wh.code, "name_en": wh.name_en})
 
 
 @router.get("/spare-parts")
@@ -392,3 +428,45 @@ async def create_stock_transfer(
     ])
     await db.commit()
     return ok({"transfer_no": xfer_no, "src_balance": float(src.stock_on_hand), "dst_balance": float(dst.stock_on_hand)})
+
+
+@router.post("/inventory/customer-returns", status_code=201)
+async def customer_part_return(
+    payload: CustomerReturnRequest,
+    current_user: CurrentUser = Depends(require_permission("inventory", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-075: Return spare parts from customer back into warehouse stock."""
+    sp = (await db.execute(select(SparePart).where(SparePart.id == payload.part_id))).scalar_one_or_none()
+    if not sp:
+        raise not_found("Spare Part")
+    stock = (
+        await db.execute(
+            select(InventoryStock).where(
+                InventoryStock.warehouse_id == payload.warehouse_id,
+                InventoryStock.spare_part_id == payload.part_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not stock:
+        stock = InventoryStock(warehouse_id=payload.warehouse_id, spare_part_id=payload.part_id, stock_on_hand=Decimal("0.000"))
+        db.add(stock)
+        await db.flush()
+
+    stock.stock_on_hand += payload.quantity
+    ref_no = payload.reference_no.strip() if payload.reference_no else await next_document_number(db, "CRET")
+    db.add(
+        InventoryLedger(
+            warehouse_id=payload.warehouse_id,
+            spare_part_id=payload.part_id,
+            txn_type="CUST_RET",
+            reference_no=ref_no,
+            qty_delta=payload.quantity,
+            balance_after=stock.stock_on_hand,
+            unit_cost_usd=sp.wac_cost_usd,
+            notes=payload.notes or "Customer counter/repair part return",
+            created_by=current_user.id,
+        )
+    )
+    await db.commit()
+    return ok({"reference_no": ref_no, "balance_after": float(stock.stock_on_hand)})

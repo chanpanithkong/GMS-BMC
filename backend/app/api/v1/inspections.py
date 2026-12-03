@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, require_permission
 from app.core.exceptions import forbidden, not_found, unprocessable
 from app.models.crm import Vehicle
-from app.models.workshop import VehicleInspection
+from app.models.workshop import InspectionTemplate, VehicleInspection, WorkOrder
 from app.schemas.common import ok
 from app.services.common import get_system_settings, next_document_number
 from app.services.export_service import render_document_pdf
@@ -185,3 +185,70 @@ async def download_inspection_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{ins.inspection_no}.pdf"'},
     )
+
+
+@router.get("/templates/list")
+async def list_inspection_templates(
+    current_user: CurrentUser = Depends(require_permission("inspections", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(select(InspectionTemplate).where(InspectionTemplate.is_active == True))).scalars().all()
+    return ok(
+        [
+            {"id": str(t.id), "code": t.code, "name_en": t.name_en, "name_km": t.name_km, "sections": t.sections, "is_default": t.is_default}
+            for t in rows
+        ]
+    )
+
+
+class InspectionTemplateCreateRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=30)
+    name_en: str = Field(..., min_length=2, max_length=100)
+    name_km: Optional[str] = None
+    sections: List[str] = Field(default_factory=list)
+    is_default: bool = False
+
+
+@router.post("/templates", status_code=201)
+async def create_inspection_template(
+    payload: InspectionTemplateCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("inspections", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    tpl = InspectionTemplate(**payload.model_dump())
+    db.add(tpl)
+    await db.commit()
+    return ok({"id": str(tpl.id), "code": tpl.code, "name_en": tpl.name_en})
+
+
+@router.post("/{inspection_id}/convert-to-wo", status_code=201)
+async def convert_inspection_to_work_order(
+    inspection_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-041: Convert an inspection into a Draft Work Order."""
+    ins = (await db.execute(select(VehicleInspection).where(VehicleInspection.id == inspection_id))).scalar_one_or_none()
+    if not ins:
+        raise not_found("Inspection")
+    settings = await get_system_settings(db)
+    findings = [k.replace("_", " ").title() for k, v in (ins.checklist_results or {}).items() if v in ("FAIL", "ATTENTION", "URGENT")]
+    complaints = ins.damage_notes or (", ".join(findings) if findings else f"Inspection follow-up ({ins.inspection_no})")
+    wo_no = await next_document_number(db, "WO")
+    wo = WorkOrder(
+        wo_number=wo_no,
+        customer_id=ins.customer_id,
+        vehicle_id=ins.vehicle_id,
+        appointment_id=ins.appointment_id,
+        inspection_id=ins.id,
+        branch_id=current_user.branch_id,
+        service_advisor_id=current_user.id,
+        odometer_in_km=ins.odometer_km,
+        customer_complaints=complaints,
+        status="DRAFT",
+        exchange_rate_khr=settings.exchange_rate_khr,
+        created_by=current_user.id,
+    )
+    db.add(wo)
+    await db.commit()
+    return ok({"work_order_id": str(wo.id), "wo_number": wo_no})

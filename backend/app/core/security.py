@@ -1,6 +1,13 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import base64
+import hashlib
+import hmac
+import secrets
+import struct
+import time
 from typing import Any, Dict, Optional
+import urllib.parse
 import uuid
 import jwt
 from argon2 import PasswordHasher
@@ -85,8 +92,53 @@ def decode_token(token: str) -> Dict[str, Any]:
     return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
 
 
+def create_password_reset_token(subject: str) -> str:
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=15)
+    payload = {
+        "sub": subject,
+        "type": "reset",
+        "jti": str(uuid.uuid4()),
+        "iat": int(now.timestamp()),
+        "exp": int(expire.timestamp()),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
 def round_usd(val: Decimal | float | int) -> Decimal:
     return Decimal(str(val)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def generate_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def generate_totp_code(secret: str, for_time: Optional[int] = None, step: int = 30) -> str:
+    padded = secret.strip().upper()
+    padded += "=" * ((8 - len(padded) % 8) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    counter = (for_time if for_time is not None else int(time.time())) // step
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return f"{code_int % 1000000:06d}"
+
+
+def verify_totp_code(secret: str, code: str, skew: int = 1) -> bool:
+    clean = code.strip().replace(" ", "")
+    if not secret or not clean.isdigit() or len(clean) != 6:
+        return False
+    now = int(time.time())
+    for delta in range(-skew, skew + 1):
+        if hmac.compare_digest(generate_totp_code(secret, now + delta * 30), clean):
+            return True
+    return False
+
+
+def build_totp_uri(username: str, secret: str, issuer: str = "GMS-BMC") -> str:
+    label = urllib.parse.quote(f"{issuer}:{username}")
+    return f"otpauth://totp/{label}?secret={secret}&issuer={urllib.parse.quote(issuer)}&digits=6&period=30"
 
 
 def round_usd_display(val: Decimal | float | int) -> Decimal:

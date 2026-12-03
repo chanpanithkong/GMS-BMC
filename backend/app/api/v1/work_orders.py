@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import secrets
 from typing import Any, Dict, List, Optional
 import uuid
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,10 +14,20 @@ from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import bad_request, conflict, forbidden, not_found, unprocessable
 from app.core.security import round_usd
 from app.models.crm import Vehicle
+from app.models.finance import Notification
 from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Warehouse
-from app.models.workshop import WorkOrder, WorkOrderPart, WorkOrderService, WorkOrderSublet
+from app.models.warranty import MaintenanceSchedule, Warranty
+from app.models.workshop import (
+    ServiceCatalog,
+    WorkOrder,
+    WorkOrderEvent,
+    WorkOrderPart,
+    WorkOrderService,
+    WorkOrderSublet,
+)
 from app.schemas.common import ok
 from app.services.common import get_system_settings, next_document_number, record_audit_log
+from app.services.export_service import render_document_pdf
 
 router = APIRouter(prefix="/work-orders", tags=["Work Orders (Job Cards)"])
 
@@ -117,6 +128,22 @@ class SupplementalApproveRequest(BaseModel):
     approved_by_name: str = Field(..., min_length=2)
 
 
+class WOEventCreateRequest(BaseModel):
+    event_type: str = Field(default="NOTE", pattern="^(NOTE|DIAGNOSIS|PARTS|QC|STATUS)$")
+    message: str = Field(..., min_length=2)
+    is_customer_visible: bool = False
+
+
+class CreditAuthorizeRequest(BaseModel):
+    reason: str = Field(..., min_length=5)
+
+
+class PublicDecisionRequest(BaseModel):
+    decision: str = Field(..., pattern="^(APPROVED|REJECTED)$")
+    approver_name: str = Field(..., min_length=2)
+    note: Optional[str] = None
+
+
 def _serialize_wo(wo: WorkOrder) -> Dict[str, Any]:
     svc_tot = sum(float(s.line_total_usd) for s in wo.services)
     part_tot = sum(float(p.line_total_usd) for p in wo.parts)
@@ -145,6 +172,8 @@ def _serialize_wo(wo: WorkOrder) -> Dict[str, Any]:
         "qc_checklist": wo.qc_checklist,
         "qc_notes": wo.qc_notes,
         "is_financially_locked": wo.is_financially_locked,
+        "credit_authorized": wo.credit_authorized,
+        "progress_token": wo.progress_token,
         "exchange_rate_khr": float(wo.exchange_rate_khr),
         "discount_usd": float(wo.discount_usd),
         "total_usd": round(total_usd, 2),
@@ -295,11 +324,22 @@ async def create_work_order(
         customer_complaints=payload.customer_complaints,
         estimated_completion=payload.estimated_completion,
         status="DRAFT",
+        progress_token=secrets.token_urlsafe(16),
         exchange_rate_khr=settings.exchange_rate_khr,
         created_by=current_user.id,
     )
     db.add(wo)
     await db.flush()
+    db.add(
+        WorkOrderEvent(
+            work_order_id=wo.id,
+            actor_id=current_user.id,
+            actor_name=current_user.user.full_name_en,
+            event_type="STATUS",
+            message=f"Work Order {wo_no} opened ({wo.customer_complaints})",
+            is_customer_visible=True,
+        )
+    )
 
     for s in payload.services:
         db.add(
@@ -489,6 +529,69 @@ async def transition_work_order_status(
             wo.odometer_out_km = payload.odometer_out_km
             if wo.vehicle and payload.odometer_out_km >= wo.vehicle.current_odometer_km:
                 wo.vehicle.current_odometer_km = payload.odometer_out_km
+
+        # BR-WAR-01 & BR-WAR-03: Auto-create Warranty & Maintenance Schedule on Delivery
+        base_odo = wo.odometer_out_km or (wo.vehicle.current_odometer_km if wo.vehicle else wo.odometer_in_km)
+        today_d = date.today()
+        max_w_days = 0
+        for s in wo.services:
+            if s.service_id:
+                sc = (await db.execute(select(ServiceCatalog).where(ServiceCatalog.id == s.service_id))).scalar_one_or_none()
+                if sc:
+                    if sc.warranty_days > max_w_days:
+                        max_w_days = sc.warranty_days
+                    if sc.maintenance_interval_km > 0 or sc.maintenance_interval_months > 0:
+                        iv_m = sc.maintenance_interval_months or 6
+                        iv_k = sc.maintenance_interval_km or 5000
+                        db.add(
+                            MaintenanceSchedule(
+                                vehicle_id=wo.vehicle_id,
+                                customer_id=wo.customer_id,
+                                work_order_id=wo.id,
+                                service_name=sc.name_en,
+                                interval_km=iv_k,
+                                interval_months=iv_m,
+                                due_date=today_d + timedelta(days=30 * iv_m),
+                                due_mileage_km=base_odo + iv_k,
+                                status="UPCOMING",
+                                created_by=current_user.id,
+                            )
+                        )
+        for p in wo.parts:
+            sp = (await db.execute(select(SparePart).where(SparePart.id == p.spare_part_id))).scalar_one_or_none()
+            if sp and sp.warranty_days > max_w_days:
+                max_w_days = sp.warranty_days
+        if max_w_days > 0:
+            war_no = await next_document_number(db, "WAR")
+            db.add(
+                Warranty(
+                    warranty_no=war_no,
+                    work_order_id=wo.id,
+                    vehicle_id=wo.vehicle_id,
+                    customer_id=wo.customer_id,
+                    branch_id=wo.branch_id,
+                    coverage_type="COMPREHENSIVE",
+                    coverage_notes=f"Workmanship & Parts warranty for {wo.wo_number}",
+                    warranty_days=max_w_days,
+                    start_date=today_d,
+                    end_date=today_d + timedelta(days=max_w_days - 1),
+                    start_odometer_km=base_odo,
+                    mileage_limit_km=10000,
+                    status="ACTIVE",
+                    created_by=current_user.id,
+                )
+            )
+
+    db.add(
+        WorkOrderEvent(
+            work_order_id=wo.id,
+            actor_id=current_user.id,
+            actor_name=current_user.user.full_name_en,
+            event_type="STATUS",
+            message=f"Status changed from {old_status} to {new_status}" + (f" ({payload.reason})" if payload.reason else ""),
+            is_customer_visible=new_status in ("IN_PROGRESS", "READY_FOR_PICKUP", "DELIVERED"),
+        )
+    )
 
     await record_audit_log(
         db,
@@ -696,3 +799,184 @@ async def qc_signoff(
     )
     await db.commit()
     return ok({"id": str(wo.id), "wo_number": wo.wo_number, "status": wo.status, "qc_passed": True})
+
+
+@router.post("/{wo_id}/authorize-credit")
+async def authorize_credit_delivery(
+    wo_id: uuid.UUID,
+    payload: CreditAuthorizeRequest,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    """BR-BIL-04: Authorize vehicle delivery prior to full settlement within credit rules."""
+    wo = await _get_wo_full(db, wo_id)
+    wo.credit_authorized = True
+    wo.credit_authorized_by = current_user.id
+    wo.credit_reason = payload.reason
+    db.add(
+        WorkOrderEvent(
+            work_order_id=wo.id,
+            actor_id=current_user.id,
+            actor_name=current_user.user.full_name_en,
+            event_type="APPROVAL",
+            message=f"Credit delivery authorized: {payload.reason}",
+            is_customer_visible=False,
+        )
+    )
+    await db.commit()
+    return ok({"id": str(wo.id), "credit_authorized": True})
+
+
+@router.get("/{wo_id}/events")
+async def list_wo_events(
+    wo_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(select(WorkOrderEvent).where(WorkOrderEvent.work_order_id == wo_id).order_by(WorkOrderEvent.created_at.desc()))
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(e.id),
+                "actor_name": e.actor_name,
+                "event_type": e.event_type,
+                "message": e.message,
+                "is_customer_visible": e.is_customer_visible,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in rows
+        ]
+    )
+
+
+@router.post("/{wo_id}/events", status_code=201)
+async def add_wo_event(
+    wo_id: uuid.UUID,
+    payload: WOEventCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    wo = await _get_wo_full(db, wo_id)
+    ev = WorkOrderEvent(
+        work_order_id=wo.id,
+        actor_id=current_user.id,
+        actor_name=current_user.user.full_name_en,
+        event_type=payload.event_type,
+        message=payload.message,
+        is_customer_visible=payload.is_customer_visible,
+    )
+    db.add(ev)
+    await db.commit()
+    return ok({"id": str(ev.id), "event_type": ev.event_type, "message": ev.message, "is_customer_visible": ev.is_customer_visible})
+
+
+@router.get("/{wo_id}/pdf")
+async def download_wo_pdf(
+    wo_id: uuid.UUID,
+    mode: str = "customer",
+    paper_size: str = "A4",
+    current_user: CurrentUser = Depends(require_permission("work_orders", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-059: Workshop Job Card (without prices) or Customer Copy (with prices)."""
+    wo = await _get_wo_full(db, wo_id)
+    settings = await get_system_settings(db)
+    hide_prices = mode.lower() == "job_card"
+
+    headers = ["Type", "Description", "Qty / Hrs", "Status"] if hide_prices else ["Type", "Description", "Qty / Hrs", "Line Total"]
+    rows = []
+    for s in wo.services:
+        rows.append(["SERVICE", s.description_en, f"{float(s.estimated_hours):g} hrs", s.task_status if hide_prices else f"${float(s.line_total_usd):,.2f}"])
+    for p in wo.parts:
+        rows.append(["PART", p.description_en, f"{float(p.requested_qty):g}", "ISSUED" if p.issued_qty > 0 else "REQ" if hide_prices else f"${float(p.line_total_usd):,.2f}"])
+
+    totals = [] if hide_prices else [("Estimated / Billed Total", f"${_serialize_wo(wo)['total_usd']:,.2f}")]
+    pdf_bytes = render_document_pdf(
+        title="WORKSHOP JOB CARD" if hide_prices else "REPAIR ORDER SUMMARY",
+        subtitle=wo.wo_number,
+        garage_name=settings.garage_name_en,
+        garage_info=f"{settings.address} | Tel: {settings.phone}",
+        meta_lines=[
+            ("Customer", wo.customer.name_en if wo.customer else "-"),
+            ("Vehicle", f"{wo.vehicle.license_plate} ({wo.vehicle.make} {wo.vehicle.model})" if wo.vehicle else "-"),
+            ("Bay / Odometer", f"{wo.bay_number or '-'} | {wo.odometer_in_km:,} km"),
+            ("Complaints", wo.customer_complaints),
+        ],
+        headers=headers,
+        rows=rows,
+        totals=totals,
+        paper_size=paper_size,
+    )
+    suffix = "job-card" if hide_prices else f"order-{paper_size}"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{wo.wo_number}-{suffix}.pdf"'},
+    )
+
+
+@router.get("/public/{token}")
+async def public_progress_view(token: str, db: AsyncSession = Depends(get_db)):
+    """FR-061: Customer-facing expiring progress view without login."""
+    stmt = (
+        select(WorkOrder)
+        .options(selectinload(WorkOrder.customer), selectinload(WorkOrder.vehicle), selectinload(WorkOrder.services), selectinload(WorkOrder.parts), selectinload(WorkOrder.events))
+        .where(WorkOrder.progress_token == token)
+    )
+    wo = (await db.execute(stmt)).scalar_one_or_none()
+    if not wo:
+        raise not_found("Repair Order Progress Link")
+    settings = await get_system_settings(db)
+    ser = _serialize_wo(wo)
+    return ok(
+        {
+            "garage_name_en": settings.garage_name_en,
+            "garage_phone": settings.phone,
+            "wo_number": wo.wo_number,
+            "status": wo.status,
+            "license_plate": ser["license_plate"],
+            "vehicle_label": ser["vehicle_label"],
+            "customer_name": ser["customer_name"],
+            "customer_complaints": wo.customer_complaints,
+            "total_usd": ser["total_usd"],
+            "services": [{"description_en": s.description_en, "task_status": s.task_status, "line_total_usd": float(s.line_total_usd)} for s in wo.services],
+            "parts": [{"description_en": p.description_en, "requested_qty": float(p.requested_qty), "line_total_usd": float(p.line_total_usd)} for p in wo.parts],
+            "timeline": [
+                {"actor_name": e.actor_name, "event_type": e.event_type, "message": e.message, "created_at": e.created_at.isoformat()}
+                for e in sorted(wo.events, key=lambda x: x.created_at, reverse=True)
+                if e.is_customer_visible
+            ],
+        }
+    )
+
+
+@router.post("/public/{token}/decision")
+async def public_progress_decision(token: str, payload: PublicDecisionRequest, db: AsyncSession = Depends(get_db)):
+    wo = (await db.execute(select(WorkOrder).where(WorkOrder.progress_token == token))).scalar_one_or_none()
+    if not wo:
+        raise not_found("Repair Order Progress Link")
+    if payload.decision == "APPROVED" and wo.status in ("DRAFT", "PENDING_APPROVAL"):
+        wo.status = "APPROVED"
+    elif payload.decision == "REJECTED" and wo.status == "PENDING_APPROVAL":
+        wo.status = "DRAFT"
+    db.add(
+        WorkOrderEvent(
+            work_order_id=wo.id,
+            actor_name=payload.approver_name,
+            event_type="APPROVAL",
+            message=f"Customer {payload.decision} estimate via progress link" + (f": {payload.note}" if payload.note else ""),
+            is_customer_visible=True,
+        )
+    )
+    db.add(
+        Notification(
+            severity="INFO",
+            title=f"Customer {payload.decision} Repair Estimate",
+            message=f"{wo.wo_number} was {payload.decision.lower()} online by {payload.approver_name}",
+            href="/work-orders",
+        )
+    )
+    await db.commit()
+    return ok({"wo_number": wo.wo_number, "status": wo.status, "decision": payload.decision})
