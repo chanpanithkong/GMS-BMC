@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, Eye, FileDown, Pencil } from "lucide-react";
+import { Plus, Search, Eye, FileDown, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -221,6 +221,20 @@ export default function CustomersPage() {
                     <Button size="sm" variant="outline" onClick={() => openDetail(c.id)}>
                       <Eye className="h-3.5 w-3.5" /> {tr("Dossier")}
                     </Button>
+                    {can("customers", "delete") && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={tr("Deactivate / Delete")}
+                        onClick={async () => {
+                          if (!window.confirm(tr("Deactivate or delete this customer?"))) return;
+                          await apiFetch(`/customers/${c.id}`, { method: "DELETE" });
+                          await load();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}

@@ -10,12 +10,14 @@ from app.models.auth import (
     RolePermission,
     SystemSetting,
     TaxCode,
+    Tenant,
     User,
 )
 from app.models.crm import Appointment, Customer, Vehicle, VehicleMake, VehicleModel, VehicleOwnershipTransfer
 from app.models.finance import (
     CashClosing,
     CreditNote,
+    CustomerDeposit,
     EmployeeAttendance,
     Expense,
     Invoice,

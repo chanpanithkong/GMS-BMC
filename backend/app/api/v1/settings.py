@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
-from app.core.exceptions import not_found
-from app.models.auth import Attachment, AuditLog, BackgroundJobRun, Branch, DocumentSequence, TaxCode
+from app.core.exceptions import conflict, forbidden, not_found
+from app.models.auth import Attachment, AuditLog, BackgroundJobRun, Branch, DocumentSequence, TaxCode, Tenant, User
 from app.models.crm import Customer, Vehicle
 from app.models.finance import Invoice, Notification, NotificationLog, NotificationTemplate
 from app.models.inventory import SparePart
@@ -293,7 +293,7 @@ async def run_background_maintenance_jobs(
 
     soon = today + timedelta(days=30)
     exp_wars = int((await db.execute(select(func.count(Warranty.id)).where(Warranty.status == "ACTIVE", Warranty.end_date <= soon))).scalar() or 0)
-    due_maint = int((await db.execute(select(func.count(MaintenanceSchedule.id)).where(MaintenanceSchedule.next_due_date <= soon))).scalar() or 0)
+    due_maint = int((await db.execute(select(func.count(MaintenanceSchedule.id)).where(MaintenanceSchedule.due_date <= soon))).scalar() or 0)
 
     summary = f"Marked {len(overdue_invs)} overdue invoices; {exp_wars} expiring warranties; {due_maint} maintenance due"
     job = BackgroundJobRun(job_name="daily_housekeeping", status="SUCCESS", summary=summary)

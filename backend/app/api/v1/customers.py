@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
-from app.core.exceptions import not_found
-from app.models.crm import Customer, Vehicle
+from app.core.exceptions import conflict, not_found
+from app.models.crm import Appointment, Customer, Vehicle
 from app.models.finance import Invoice, Payment
 from app.models.workshop import Quotation, WorkOrder
 from app.schemas.common import ok
@@ -32,6 +32,8 @@ class CustomerCreateRequest(BaseModel):
     credit_limit_usd: Decimal = Field(default=Decimal("0.00"), ge=0)
     payment_terms_days: int = Field(default=0, ge=0)
     notes: Optional[str] = None
+    allow_duplicate_override: bool = False
+    override_reason: Optional[str] = None
 
 
 class CustomerUpdateRequest(BaseModel):
@@ -55,10 +57,13 @@ async def list_customers(
     q: Optional[str] = None,
     type: Optional[str] = None,
     has_balance: Optional[bool] = None,
+    include_inactive: bool = False,
     current_user: CurrentUser = Depends(require_permission("customers", "view")),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = select(Customer).order_by(Customer.created_at.desc())
+    if not include_inactive:
+        stmt = stmt.where(Customer.is_active == True)
     if type:
         stmt = stmt.where(Customer.customer_type == type.upper())
     if q:
@@ -137,10 +142,33 @@ async def create_customer(
     current_user: CurrentUser = Depends(require_permission("customers", "create")),
     db: AsyncSession = Depends(get_db),
 ):
+    # FR-010: Duplicate customer phone / TIN prevention unless authorized override
+    dup = (
+        await db.execute(
+            select(Customer)
+            .where(
+                Customer.is_active == True,
+                or_(
+                    Customer.phone_primary == payload.phone_primary,
+                    Customer.vat_tin == payload.vat_tin if payload.vat_tin else False,
+                ),
+            )
+            .limit(1)
+        )
+    ).scalars().first()
+    if dup:
+        can_override = payload.allow_duplicate_override and bool(payload.override_reason) and current_user.role_code in ("SUPER_ADMIN", "GARAGE_OWNER", "GENERAL_MANAGER")
+        if not can_override:
+            raise conflict(
+                "DUPLICATE_PHONE",
+                f"Active customer {dup.customer_code} ({dup.name_en}) already uses this phone/TIN",
+            )
+
     code = await next_document_number(db, "CUST", with_year=False)
+    cust_data = payload.model_dump(exclude={"allow_duplicate_override", "override_reason"})
     cust = Customer(
         customer_code=code,
-        **payload.model_dump(),
+        **cust_data,
         created_by=current_user.id,
     )
     db.add(cust)
@@ -253,6 +281,46 @@ async def update_customer(
     )
     await db.commit()
     return ok({"id": str(c.id), "updated": True})
+
+
+@router.delete("/{customer_id}")
+async def delete_or_deactivate_customer(
+    customer_id: uuid.UUID,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("customers", "delete")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-012: Hard-delete only when unlinked; otherwise soft-deactivate (is_active=False)."""
+    c = (await db.execute(select(Customer).where(Customer.id == customer_id))).scalar_one_or_none()
+    if not c:
+        raise not_found("Customer")
+    has_links = bool(
+        (await db.execute(select(Vehicle.id).where(Vehicle.customer_id == c.id).limit(1))).first()
+        or (await db.execute(select(WorkOrder.id).where(WorkOrder.customer_id == c.id).limit(1))).first()
+        or (await db.execute(select(Invoice.id).where(Invoice.customer_id == c.id).limit(1))).first()
+        or (await db.execute(select(Appointment.id).where(Appointment.customer_id == c.id).limit(1))).first()
+    )
+    if has_links:
+        c.is_active = False
+        action = "DEACTIVATE"
+        mode = "soft_deactivated"
+    else:
+        await db.delete(c)
+        action = "DELETE"
+        mode = "hard_deleted"
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action=action,
+        entity_type="Customer",
+        entity_id=str(customer_id),
+        new_values={"mode": mode},
+    )
+    await db.commit()
+    return ok({"id": str(customer_id), "mode": mode})
 
 
 @router.get("/{customer_id}/statement")

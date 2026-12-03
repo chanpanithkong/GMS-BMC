@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import DEFAULT_RBAC_MATRIX, MODULES, ROLE_DEFINITIONS, parse_flags
 from app.core.security import hash_password, to_khr
-from app.models.auth import Branch, Role, RolePermission, SystemSetting, TaxCode, User
+from app.models.auth import Branch, Role, RolePermission, SystemSetting, TaxCode, Tenant, User
 from app.models.crm import Appointment, Customer, Vehicle, VehicleMake, VehicleModel
 from app.models.finance import Expense, Invoice, InvoiceItem, NotificationTemplate, Payment
 from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Supplier, Warehouse

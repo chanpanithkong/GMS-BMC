@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Calendar as CalIcon, List, CheckCircle, XCircle } from "lucide-react";
+import { Plus, Calendar as CalIcon, List, CheckCircle, XCircle, BellRing, Check } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
@@ -32,6 +32,11 @@ interface VehicleOpt {
   owner_name_en: string;
 }
 
+interface SlotSuggestion {
+  start: string;
+  end: string;
+}
+
 export default function AppointmentsPage() {
   const { t, tr, can } = useAuth();
   const router = useRouter();
@@ -41,7 +46,10 @@ export default function AppointmentsPage() {
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [statusFilter, setStatusFilter] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState<SlotSuggestion[]>([]);
+  const [infoMsg, setInfoMsg] = useState("");
   const [err, setErr] = useState("");
+  const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const nowIso = new Date(Date.now() + 3600 * 1000).toISOString().slice(0, 16);
   const endIso = new Date(Date.now() + 7200 * 1000).toISOString().slice(0, 16);
@@ -69,6 +77,7 @@ export default function AppointmentsPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
+    setSuggestions([]);
     const veh = vehicles.find((v) => v.id === form.vehicle_id);
     if (!veh) return;
     try {
@@ -87,7 +96,28 @@ export default function AppointmentsPage() {
       await load();
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Booking failed");
+      try {
+        const s = await apiFetch<SlotSuggestion[]>(
+          `/appointments/suggestions?scheduled_start=${encodeURIComponent(new Date(form.scheduled_start).toISOString())}&vehicle_id=${veh.id}&bay_number=${encodeURIComponent(form.bay_number)}`
+        );
+        setSuggestions(s);
+      } catch {
+        // ignore
+      }
     }
+  };
+
+  const handleConfirm = async (id: string) => {
+    await apiFetch(`/appointments/${id}/confirm`, { method: "POST" });
+    setInfoMsg(tr("Appointment confirmed & customer notification queued."));
+    setTimeout(() => setInfoMsg(""), 3000);
+    await load();
+  };
+
+  const handleReminder = async (id: string) => {
+    await apiFetch(`/appointments/${id}/reminder`, { method: "POST" });
+    setInfoMsg(tr("Reminder queued to customer."));
+    setTimeout(() => setInfoMsg(""), 3000);
   };
 
   const handleCheckIn = async (id: string, target: "INSPECTION" | "WORK_ORDER") => {
@@ -127,13 +157,15 @@ export default function AppointmentsPage() {
               <CalIcon className="h-3.5 w-3.5" /> {tr("Bay Board")}
             </Button>
             {can("appointments", "create") && (
-              <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+              <Button variant="secondary" onClick={() => { setErr(""); setSuggestions([]); setCreateOpen(true); }}>
                 <Plus className="h-4 w-4" /> {tr("Book Appointment")}
               </Button>
             )}
           </div>
         }
       />
+
+      {infoMsg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700">{infoMsg}</div>}
 
       <Card className="p-4">
         <div className="mb-4 flex items-center gap-3">
@@ -146,20 +178,52 @@ export default function AppointmentsPage() {
         </div>
 
         {viewMode === "calendar" ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {rows.map((a) => (
-              <Card key={a.id} className="p-4 border-l-4 border-l-blue-600">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold">{a.appointment_no}</span>
-                  <Badge tone={statusTone(a.status)}>{a.status}</Badge>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            {["BAY-01", "BAY-02", "BAY-03", "BAY-04", "BAY-05", "BAY-06"].map((bay) => {
+              const bayRows = rows.filter((a) => (a.bay_number || "BAY-01") === bay);
+              return (
+                <div
+                  key={bay}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={async () => {
+                    if (!draggedId || !can("appointments", "update")) return;
+                    const id = draggedId;
+                    setDraggedId(null);
+                    await apiFetch(`/appointments/${id}`, { method: "PATCH", body: JSON.stringify({ bay_number: bay }) });
+                    setInfoMsg(`Moved appointment to ${bay}`);
+                    setTimeout(() => setInfoMsg(""), 2500);
+                    await load();
+                  }}
+                  className="rounded-xl border border-border bg-muted/30 p-3 space-y-2.5 min-h-[160px]"
+                >
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="font-mono text-primary">{bay}</span>
+                    <Badge tone="slate">{bayRows.length}</Badge>
+                  </div>
+                  {bayRows.map((a) => (
+                    <div
+                      key={a.id}
+                      draggable={can("appointments", "update")}
+                      onDragStart={() => setDraggedId(a.id)}
+                      className="cursor-grab active:cursor-grabbing"
+                    >
+                      <Card className="p-3 border-l-4 border-l-blue-600 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[11px] font-bold">{a.appointment_no}</span>
+                          <Badge tone={statusTone(a.status)}>{a.status}</Badge>
+                        </div>
+                        <div className="text-xs font-semibold text-foreground">{a.license_plate}</div>
+                        <div className="text-[11px] text-muted-foreground truncate">{a.customer_name}</div>
+                        <div className="text-[11px] font-medium text-blue-700">
+                          {new Date(a.scheduled_start).toLocaleString()}
+                        </div>
+                      </Card>
+                    </div>
+                  ))}
+                  {bayRows.length === 0 && <div className="py-4 text-center text-[11px] text-muted-foreground">{tr("Open")}</div>}
                 </div>
-                <div className="mt-2 font-semibold text-foreground">{a.license_plate} — {a.vehicle_label}</div>
-                <div className="text-xs text-muted-foreground">{a.customer_name} ({a.bay_number || "Any Bay"})</div>
-                <div className="mt-2 text-xs font-medium text-blue-700">
-                  {new Date(a.scheduled_start).toLocaleString()}
-                </div>
-              </Card>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -190,6 +254,14 @@ export default function AppointmentsPage() {
                     <td className="py-3 px-2 text-right space-x-1">
                       {["SCHEDULED", "CONFIRMED"].includes(a.status) && can("appointments", "update") && (
                         <>
+                          {a.status === "SCHEDULED" && (
+                            <Button size="sm" variant="outline" onClick={() => handleConfirm(a.id)}>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" /> {tr("Confirm")}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="outline" title={tr("Send Reminder")} onClick={() => handleReminder(a.id)}>
+                            <BellRing className="h-3.5 w-3.5" />
+                          </Button>
                           <Button size="sm" variant="outline" onClick={() => handleCheckIn(a.id, "INSPECTION")}>
                             <CheckCircle className="h-3.5 w-3.5" /> {tr("Check-In MPVI")}
                           </Button>
@@ -259,6 +331,32 @@ export default function AppointmentsPage() {
             <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="10,000km maintenance & AC check" />
           </div>
           {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          {suggestions.length > 0 && (
+            <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs space-y-1.5">
+              <div className="font-semibold text-foreground">{tr("Available Slot Suggestions:")}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestions.map((s, idx) => (
+                  <Button
+                    key={idx}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setForm({
+                        ...form,
+                        scheduled_start: s.start.slice(0, 16),
+                        scheduled_end: s.end.slice(0, 16),
+                      });
+                      setErr("");
+                      setSuggestions([]);
+                    }}
+                  >
+                    {new Date(s.start).toLocaleString()}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
             <Button type="submit" variant="secondary">Confirm Booking</Button>

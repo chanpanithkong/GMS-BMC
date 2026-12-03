@@ -14,8 +14,16 @@ from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import bad_request, conflict, forbidden, not_found, unprocessable
 from app.core.security import round_usd
 from app.models.crm import Vehicle
-from app.models.finance import Notification
-from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Warehouse
+from app.models.finance import Invoice, Notification
+from app.models.inventory import (
+    InventoryLedger,
+    InventoryStock,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    SparePart,
+    Supplier,
+    Warehouse,
+)
 from app.models.warranty import MaintenanceSchedule, Warranty
 from app.models.workshop import (
     ServiceCatalog,
@@ -297,12 +305,14 @@ async def create_work_order(
     # BR-002: At most one open WO per vehicle unless GM/Owner override
     open_wo = (
         await db.execute(
-            select(WorkOrder).where(
+            select(WorkOrder)
+            .where(
                 WorkOrder.vehicle_id == payload.vehicle_id,
                 WorkOrder.status.notin_(["DELIVERED", "CANCELLED"]),
             )
+            .limit(1)
         )
-    ).scalar_one_or_none()
+    ).scalars().first()
     if open_wo:
         if not payload.allow_multiple_wo_override or current_user.role_code not in ("SUPER_ADMIN", "GARAGE_OWNER", "GENERAL_MANAGER"):
             raise conflict("ERR_ACTIVE_WO_EXISTS", f"Vehicle already has active Work Order {open_wo.wo_number} (BR-002)")
@@ -458,6 +468,242 @@ async def add_wo_part(
     return ok({"id": str(wp.id), "is_supplemental": wp.is_supplemental, "supplemental_approved": wp.supplemental_approved})
 
 
+class WorkOrderUpdateRequest(BaseModel):
+    bay_number: Optional[str] = None
+    priority: Optional[str] = Field(default=None, pattern="^(LOW|NORMAL|HIGH|URGENT)$")
+    diagnostic_notes: Optional[str] = None
+    estimated_completion: Optional[datetime] = None
+    discount_usd: Optional[Decimal] = Field(default=None, ge=0)
+    supervisor_id: Optional[uuid.UUID] = None
+
+
+@router.patch("/{wo_id}")
+async def update_work_order_header(
+    wo_id: uuid.UUID,
+    payload: WorkOrderUpdateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-044 / FR-047 / FR-056: Update diagnosis, bay assignment, estimated completion & role-capped discount."""
+    wo = await _get_wo_full(db, wo_id)
+    if wo.is_financially_locked and payload.discount_usd is not None:
+        raise bad_request("ERR_WORK_ORDER_LOCKED", "Cannot alter discount on a financially locked Work Order (BR-013)")
+
+    if payload.discount_usd is not None:
+        gross = sum(s.line_total_usd for s in wo.services) + sum(p.line_total_usd for p in wo.parts) + sum(sb.charge_usd for sb in wo.sublets)
+        pct = (payload.discount_usd / gross * Decimal("100")) if gross > 0 else Decimal("0")
+        role_caps = {
+            "SERVICE_ADVISOR": Decimal("5"),
+            "CASHIER": Decimal("5"),
+            "WORKSHOP_SUPERVISOR": Decimal("15"),
+            "GENERAL_MANAGER": Decimal("15"),
+        }
+        cap = role_caps.get(current_user.role_code)
+        if cap is not None and pct > cap and current_user.role_code not in ("SUPER_ADMIN", "GARAGE_OWNER"):
+            raise forbidden(f"Discount {float(pct):.1f}% exceeds {current_user.role_code} authority cap of {int(cap)}% (FR-047)")
+        wo.discount_usd = round_usd(payload.discount_usd)
+
+    if payload.bay_number is not None:
+        wo.bay_number = payload.bay_number
+    if payload.priority is not None:
+        wo.priority = payload.priority
+    if payload.estimated_completion is not None:
+        wo.estimated_completion = payload.estimated_completion
+    if payload.supervisor_id is not None:
+        wo.supervisor_id = payload.supervisor_id
+    if payload.diagnostic_notes is not None and payload.diagnostic_notes != wo.diagnostic_notes:
+        wo.diagnostic_notes = payload.diagnostic_notes
+        db.add(
+            WorkOrderEvent(
+                work_order_id=wo.id,
+                actor_id=current_user.id,
+                actor_name=current_user.user.full_name_en,
+                event_type="DIAGNOSIS",
+                message=f"Diagnosis recorded: {payload.diagnostic_notes}",
+                is_customer_visible=True,
+            )
+        )
+
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="UPDATE",
+        entity_type="WorkOrder",
+        entity_id=str(wo.id),
+        new_values=payload.model_dump(exclude_unset=True, mode="json"),
+    )
+    await db.commit()
+    return ok(_serialize_wo(await _get_wo_full(db, wo.id)))
+
+
+@router.delete("/{wo_id}/services/{line_id}")
+async def remove_wo_service(
+    wo_id: uuid.UUID,
+    line_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    wo = await _get_wo_full(db, wo_id)
+    if wo.is_financially_locked:
+        raise bad_request("ERR_WORK_ORDER_LOCKED", "Work Order is financially locked (BR-013)")
+    line = next((s for s in wo.services if s.id == line_id), None)
+    if not line:
+        raise not_found("Service line")
+    if line.task_status == "COMPLETED":
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", "Cannot remove a completed service line")
+    await db.delete(line)
+    await db.commit()
+    return ok({"deleted": str(line_id)})
+
+
+@router.delete("/{wo_id}/parts/{line_id}")
+async def remove_wo_part(
+    wo_id: uuid.UUID,
+    line_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    wo = await _get_wo_full(db, wo_id)
+    if wo.is_financially_locked:
+        raise bad_request("ERR_WORK_ORDER_LOCKED", "Work Order is financially locked (BR-013)")
+    line = next((p for p in wo.parts if p.id == line_id), None)
+    if not line:
+        raise not_found("Part line")
+    if line.issued_qty > line.returned_qty:
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", "Return issued stock before removing part line")
+    await db.delete(line)
+    await db.commit()
+    return ok({"deleted": str(line_id)})
+
+
+@router.post("/{wo_id}/sublets", status_code=201)
+async def add_wo_sublet(
+    wo_id: uuid.UUID,
+    payload: WOSubletInput,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-045: Add external sublet / additional workshop charge to Work Order."""
+    wo = await _get_wo_full(db, wo_id)
+    if wo.is_financially_locked:
+        raise bad_request("ERR_WORK_ORDER_LOCKED", "Work Order is financially locked (BR-013)")
+    sb = WorkOrderSublet(
+        work_order_id=wo.id,
+        vendor_name=payload.vendor_name,
+        description=payload.description,
+        cost_usd=round_usd(payload.cost_usd),
+        charge_usd=round_usd(payload.charge_usd),
+        created_by=current_user.id,
+    )
+    db.add(sb)
+    await db.commit()
+    return ok({"id": str(sb.id), "vendor_name": sb.vendor_name, "charge_usd": float(sb.charge_usd)})
+
+
+@router.delete("/{wo_id}/sublets/{sublet_id}")
+async def remove_wo_sublet(
+    wo_id: uuid.UUID,
+    sublet_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    wo = await _get_wo_full(db, wo_id)
+    if wo.is_financially_locked:
+        raise bad_request("ERR_WORK_ORDER_LOCKED", "Work Order is financially locked (BR-013)")
+    sb = next((s for s in wo.sublets if s.id == sublet_id), None)
+    if not sb:
+        raise not_found("Sublet charge")
+    await db.delete(sb)
+    await db.commit()
+    return ok({"deleted": str(sublet_id)})
+
+
+@router.post("/{wo_id}/create-po", status_code=201)
+async def create_po_for_missing_parts(
+    wo_id: uuid.UUID,
+    supplier_id: Optional[uuid.UUID] = None,
+    current_user: CurrentUser = Depends(require_permission("work_orders", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-052: Transition WO to WAITING_FOR_PARTS and generate a Draft PO for missing stock."""
+    wo = await _get_wo_full(db, wo_id)
+    wh = (await db.execute(select(Warehouse).where(Warehouse.is_default == True))).scalar_one_or_none() or (await db.execute(select(Warehouse).limit(1))).scalar_one_or_none()
+    if not wh:
+        raise not_found("Default Warehouse")
+
+    sup = (
+        (await db.execute(select(Supplier).where(Supplier.id == supplier_id))).scalar_one_or_none()
+        if supplier_id
+        else (await db.execute(select(Supplier).where(Supplier.is_active == True).order_by(Supplier.created_at.asc()).limit(1))).scalar_one_or_none()
+    )
+    if not sup:
+        raise not_found("Active Supplier")
+
+    shortages = []
+    for p in wo.parts:
+        needed = p.requested_qty - p.issued_qty
+        if needed <= 0:
+            continue
+        stk = (await db.execute(select(InventoryStock).where(InventoryStock.warehouse_id == wh.id, InventoryStock.spare_part_id == p.spare_part_id))).scalar_one_or_none()
+        avail = stk.stock_on_hand if stk else Decimal("0.000")
+        if avail < needed:
+            short_qty = needed - max(Decimal("0.000"), avail)
+            sp = (await db.execute(select(SparePart).where(SparePart.id == p.spare_part_id))).scalar_one_or_none()
+            cost = sp.wac_cost_usd if sp and sp.wac_cost_usd > 0 else p.unit_price_usd
+            shortages.append((p.spare_part_id, short_qty, cost))
+
+    if not shortages:
+        # Even when parts are on order/unissued, allow moving WO to WAITING_FOR_PARTS if unissued items exist
+        unissued = [(p.spare_part_id, p.requested_qty - p.issued_qty, p.unit_cost_usd or p.unit_price_usd) for p in wo.parts if (p.requested_qty - p.issued_qty) > 0]
+        if not unissued:
+            raise bad_request("ERR_NO_SHORTAGE", "All spare parts on this Work Order are already issued")
+        shortages = unissued
+
+    po_no = await next_document_number(db, "PO")
+    total = sum(round_usd(qty * cost) for _, qty, cost in shortages)
+    po = PurchaseOrder(
+        po_number=po_no,
+        supplier_id=sup.id,
+        warehouse_id=wh.id,
+        order_date=date.today(),
+        status="DRAFT",
+        total_amount_usd=total,
+        notes=f"Auto-generated for {wo.wo_number} ({wo.vehicle.license_plate if wo.vehicle else ''})",
+        created_by=current_user.id,
+    )
+    db.add(po)
+    await db.flush()
+    for sp_id, qty, cost in shortages:
+        db.add(
+            PurchaseOrderItem(
+                purchase_order_id=po.id,
+                spare_part_id=sp_id,
+                ordered_qty=qty,
+                unit_cost_usd=cost,
+                line_total_usd=round_usd(qty * cost),
+            )
+        )
+
+    if wo.status in ("APPROVED", "IN_PROGRESS", "ON_HOLD"):
+        wo.status = "WAITING_FOR_PARTS"
+    db.add(
+        WorkOrderEvent(
+            work_order_id=wo.id,
+            actor_id=current_user.id,
+            actor_name=current_user.user.full_name_en,
+            event_type="PARTS",
+            message=f"Moved to Waiting for Parts; generated Purchase Order {po_no}",
+            is_customer_visible=True,
+        )
+    )
+    await db.commit()
+    return ok({"po_id": str(po.id), "po_number": po_no, "wo_status": wo.status, "items_count": len(shortages)})
+
+
 @router.post("/{wo_id}/supplemental/approve")
 async def approve_supplemental_lines(
     wo_id: uuid.UUID,
@@ -505,17 +751,59 @@ async def transition_work_order_status(
         if len(wo.services) == 0 and len(wo.parts) == 0:
             raise bad_request("ERR_EMPTY_WORK_ORDER", "Work Order must have at least one service or spare part before leaving Draft (BR-003)")
 
-    # BR-011: Cancellation role & reason check
+    # BR-011 & FR-058: Cancellation role, reason & automatic return of un-returned issued parts
     if new_status == "CANCELLED":
         if not current_user.has_permission("work_orders", "cancel"):
             raise forbidden("Missing permission to cancel Work Orders")
         if not payload.reason or len(payload.reason.strip()) < 10:
             raise unprocessable("ERR_VALIDATION_FAILED", "Cancellation requires a reason of at least 10 characters (BR-011)")
         wo.cancellation_reason = payload.reason.strip()
+        unreturned = [p for p in wo.parts if (p.issued_qty - p.returned_qty) > 0]
+        if unreturned:
+            wh = (await db.execute(select(Warehouse).where(Warehouse.is_default == True))).scalar_one_or_none() or (await db.execute(select(Warehouse).limit(1))).scalar_one_or_none()
+            if wh:
+                for p in unreturned:
+                    ret_qty = p.issued_qty - p.returned_qty
+                    stk = (
+                        await db.execute(
+                            select(InventoryStock).where(InventoryStock.warehouse_id == wh.id, InventoryStock.spare_part_id == p.spare_part_id)
+                        )
+                    ).scalar_one_or_none()
+                    if not stk:
+                        stk = InventoryStock(warehouse_id=wh.id, spare_part_id=p.spare_part_id, stock_on_hand=Decimal("0.000"))
+                        db.add(stk)
+                        await db.flush()
+                    stk.stock_on_hand += ret_qty
+                    p.returned_qty += ret_qty
+                    db.add(
+                        InventoryLedger(
+                            warehouse_id=wh.id,
+                            spare_part_id=p.spare_part_id,
+                            txn_type="WO_CANCEL_RETURN",
+                            reference_no=wo.wo_number,
+                            reference_id=wo.id,
+                            qty_delta=ret_qty,
+                            balance_after=stk.stock_on_hand,
+                            unit_cost_usd=p.unit_cost_usd,
+                            notes=f"Auto-returned on cancellation of {wo.wo_number}",
+                            created_by=current_user.id,
+                        )
+                    )
 
     # BR-007 & AC-009: Mandatory Quality Control sign-off before READY_FOR_PICKUP or DELIVERED
     if new_status in ("READY_FOR_PICKUP", "DELIVERED") and wo.qc_passed_by is None:
         raise unprocessable("ERR_QC_REQUIRED", "Quality Control sign-off by Workshop Supervisor is mandatory before pickup or delivery (BR-007)")
+
+    # FR-057 & BR-BIL-04: Require paid invoice OR authorized credit before delivery
+    if new_status == "DELIVERED" and not wo.credit_authorized:
+        invs = (await db.execute(select(Invoice).where(Invoice.work_order_id == wo.id, Invoice.status != "CANCELLED"))).scalars().all()
+        unpaid_bal = sum((i.balance_due_usd for i in invs), Decimal("0.00"))
+        if unpaid_bal > Decimal("0.00"):
+            if not wo.customer or wo.customer.credit_limit_usd < unpaid_bal:
+                raise conflict(
+                    "ERR_DELIVERY_PAYMENT_REQUIRED",
+                    f"Outstanding balance (${float(unpaid_bal):.2f}) must be paid or credit-authorized before delivery (BR-BIL-04)",
+                )
 
     old_status = wo.status
     wo.status = new_status
@@ -772,6 +1060,11 @@ async def qc_signoff(
     wo = await _get_wo_full(db, wo_id)
     if wo.status not in ("COMPLETED", "QUALITY_INSPECTION", "IN_PROGRESS"):
         raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot perform QC sign-off when Work Order is {wo.status}")
+
+    # FR-055 / BR-RO-06: QC inspector cannot be the sole assigned mechanic performing self-signoff
+    assigned_mechanics = {s.mechanic_id for s in wo.services if s.mechanic_id}
+    if len(assigned_mechanics) == 1 and current_user.id in assigned_mechanics and current_user.role_code == "MECHANIC":
+        raise forbidden("Quality inspection must be performed by someone other than the sole mechanic (BR-RO-06)")
 
     if not payload.passed:
         wo.status = "IN_PROGRESS"

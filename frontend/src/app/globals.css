@@ -124,9 +124,13 @@ html[lang="km"][data-text="xl"] { font-size: 130%; }
   body {
     background-color: var(--sidebar);
     color: var(--foreground);
+    font-family: var(--font-geist-sans), var(--font-khmer), ui-sans-serif, system-ui, sans-serif;
     font-size: 0.875rem;
     -webkit-font-smoothing: antialiased;
     font-feature-settings: "cv11", "ss01", "ss03";
+  }
+  code, pre, kbd, samp, .font-mono {
+    font-family: var(--font-geist-mono), ui-monospace, monospace;
   }
   :focus-visible {
     outline: 2px solid var(--ring);
@@ -143,11 +147,20 @@ html[lang="km"][data-text="xl"] { font-size: 130%; }
 }
 
 .khmer-safe {
-  line-height: 1.7;
+  line-height: 1.8;
 }
 
-:lang(km) body { line-height: 1.7; }
-:lang(km) h1, :lang(km) h2 { line-height: 1.45; letter-spacing: 0; }
+html:lang(km),
+:lang(km) body {
+  line-height: 1.8;
+}
+:lang(km) h1,
+:lang(km) h2,
+:lang(km) h3,
+:lang(km) h4 {
+  line-height: 1.38;
+  letter-spacing: 0;
+}
 :lang(km) .truncate { padding-block: 0.1em; }
 
 .scrollbar-thin {

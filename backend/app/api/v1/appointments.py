@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import bad_request, conflict, not_found, unprocessable
 from app.models.crm import Appointment, Customer, Vehicle
+from app.models.finance import NotificationLog
 from app.models.workshop import VehicleInspection, WorkOrder
 from app.schemas.common import ok
 from app.services.common import get_system_settings, next_document_number, record_audit_log
@@ -99,6 +100,89 @@ async def list_appointments(
     )
 
 
+async def _suggest_free_slots(
+    db: AsyncSession,
+    base_start: datetime,
+    duration: timedelta,
+    vehicle_id: uuid.UUID,
+    bay_number: Optional[str],
+    limit: int = 3,
+) -> List[dict[str, str]]:
+    """FR-029: Find next non-overlapping appointment slots."""
+    suggestions: List[dict[str, str]] = []
+    probe = base_start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    for _ in range(48):
+        if 8 <= probe.hour < 17:
+            probe_end = probe + duration
+            cond = [
+                Appointment.status.notin_(["CANCELLED", "NO_SHOW", "COMPLETED"]),
+                Appointment.scheduled_start < probe_end,
+                Appointment.scheduled_end > probe,
+            ]
+            if bay_number:
+                cond.append(or_(Appointment.vehicle_id == vehicle_id, Appointment.bay_number == bay_number))
+            else:
+                cond.append(Appointment.vehicle_id == vehicle_id)
+            busy = (await db.execute(select(Appointment.id).where(and_(*cond)))).first()
+            if not busy:
+                suggestions.append({"start": probe.isoformat(), "end": probe_end.isoformat()})
+                if len(suggestions) >= limit:
+                    break
+        probe += timedelta(hours=1)
+    return suggestions
+
+
+@router.get("/suggestions")
+async def get_slot_suggestions(
+    scheduled_start: datetime,
+    duration_minutes: int = 60,
+    vehicle_id: Optional[uuid.UUID] = None,
+    bay_number: Optional[str] = None,
+    current_user: CurrentUser = Depends(require_permission("appointments", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    dummy_veh = vehicle_id or uuid.UUID("00000000-0000-0000-0000-000000000000")
+    slots = await _suggest_free_slots(db, scheduled_start, timedelta(minutes=max(30, duration_minutes)), dummy_veh, bay_number)
+    return ok(slots)
+
+
+async def _ensure_no_conflicts(
+    db: AsyncSession,
+    *,
+    vehicle_id: uuid.UUID,
+    bay_number: Optional[str],
+    scheduled_start: datetime,
+    scheduled_end: datetime,
+    exclude_appointment_id: Optional[uuid.UUID] = None,
+) -> None:
+    """FR-029 / FR-034: Prevent overlapping bookings on the same vehicle or bay."""
+    duration = scheduled_end - scheduled_start
+    veh_conds = [
+        Appointment.vehicle_id == vehicle_id,
+        Appointment.status.notin_(["CANCELLED", "NO_SHOW", "COMPLETED"]),
+        and_(Appointment.scheduled_start < scheduled_end, Appointment.scheduled_end > scheduled_start),
+    ]
+    if exclude_appointment_id:
+        veh_conds.append(Appointment.id != exclude_appointment_id)
+    if (await db.execute(select(Appointment.id).where(*veh_conds))).scalar_one_or_none():
+        slots = await _suggest_free_slots(db, scheduled_start, duration, vehicle_id, bay_number)
+        hint = ", ".join(s["start"][:16].replace("T", " ") for s in slots)
+        raise conflict("ERR_APPOINTMENT_CONFLICT", f"Vehicle already has an overlapping appointment. Next free slots: {hint}")
+
+    if bay_number:
+        bay_conds = [
+            Appointment.bay_number == bay_number,
+            Appointment.status.notin_(["CANCELLED", "NO_SHOW", "COMPLETED"]),
+            and_(Appointment.scheduled_start < scheduled_end, Appointment.scheduled_end > scheduled_start),
+        ]
+        if exclude_appointment_id:
+            bay_conds.append(Appointment.id != exclude_appointment_id)
+        if (await db.execute(select(Appointment.id).where(*bay_conds))).scalar_one_or_none():
+            slots = await _suggest_free_slots(db, scheduled_start, duration, vehicle_id, bay_number)
+            hint = ", ".join(s["start"][:16].replace("T", " ") for s in slots)
+            raise conflict("ERR_BAY_CONFLICT", f"Bay {bay_number} is already booked. Next free slots: {hint}")
+
+
 @router.post("", status_code=201)
 async def create_appointment(
     payload: AppointmentCreateRequest,
@@ -114,29 +198,13 @@ async def create_appointment(
     if not cust or not veh:
         raise not_found("Customer or Vehicle")
 
-    # FR-020 & AC-003: Check overlapping appointment for the same vehicle
-    overlap_stmt = select(Appointment).where(
-        Appointment.vehicle_id == payload.vehicle_id,
-        Appointment.status.notin_(["CANCELLED", "NO_SHOW", "COMPLETED"]),
-        and_(
-            Appointment.scheduled_start < payload.scheduled_end,
-            Appointment.scheduled_end > payload.scheduled_start,
-        ),
+    await _ensure_no_conflicts(
+        db,
+        vehicle_id=payload.vehicle_id,
+        bay_number=payload.bay_number,
+        scheduled_start=payload.scheduled_start,
+        scheduled_end=payload.scheduled_end,
     )
-    if (await db.execute(overlap_stmt)).scalar_one_or_none():
-        raise conflict("ERR_APPOINTMENT_CONFLICT", "Vehicle already has an overlapping appointment at this time")
-
-    if payload.bay_number:
-        bay_overlap = select(Appointment).where(
-            Appointment.bay_number == payload.bay_number,
-            Appointment.status.notin_(["CANCELLED", "NO_SHOW", "COMPLETED"]),
-            and_(
-                Appointment.scheduled_start < payload.scheduled_end,
-                Appointment.scheduled_end > payload.scheduled_start,
-            ),
-        )
-        if (await db.execute(bay_overlap)).scalar_one_or_none():
-            raise conflict("ERR_BAY_CONFLICT", f"Bay {payload.bay_number} is already booked during this slot")
 
     apt_no = await next_document_number(db, "APT")
     apt = Appointment(
@@ -178,10 +246,95 @@ async def update_appointment(
     if end <= start:
         raise unprocessable("ERR_VALIDATION_FAILED", "scheduled_end must be after scheduled_start")
 
+    target_bay = payload.bay_number if payload.bay_number is not None else apt.bay_number
+    next_status = (payload.status or apt.status).upper()
+    if next_status not in ("CANCELLED", "NO_SHOW", "COMPLETED") and (
+        payload.scheduled_start is not None or payload.scheduled_end is not None or payload.bay_number is not None
+    ):
+        await _ensure_no_conflicts(
+            db,
+            vehicle_id=apt.vehicle_id,
+            bay_number=target_bay,
+            scheduled_start=start,
+            scheduled_end=end,
+            exclude_appointment_id=apt.id,
+        )
+
     for k, val in payload.model_dump(exclude_unset=True).items():
         setattr(apt, k, val)
     await db.commit()
-    return ok({"id": str(apt.id), "status": apt.status, "updated": True})
+    return ok(
+        {
+            "id": str(apt.id),
+            "status": apt.status,
+            "bay_number": apt.bay_number,
+            "scheduled_start": apt.scheduled_start.isoformat(),
+            "scheduled_end": apt.scheduled_end.isoformat(),
+            "updated": True,
+        }
+    )
+
+
+@router.post("/{appointment_id}/confirm")
+async def confirm_appointment(
+    appointment_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("appointments", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-030: Confirm appointment & queue confirmation notification."""
+    apt = (
+        await db.execute(
+            select(Appointment).options(selectinload(Appointment.customer)).where(Appointment.id == appointment_id)
+        )
+    ).scalar_one_or_none()
+    if not apt:
+        raise not_found("Appointment")
+    if apt.status in ("CANCELLED", "NO_SHOW", "COMPLETED"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot confirm a {apt.status} appointment")
+    apt.status = "CONFIRMED"
+    cust = apt.customer
+    ch = "TELEGRAM" if (cust and cust.telegram_chat_id) else "SMS"
+    rcpt = (cust.telegram_chat_id or cust.phone_primary) if cust else "-"
+    db.add(
+        NotificationLog(
+            event_key="APPOINTMENT_CONFIRMED",
+            channel=ch,
+            recipient=rcpt,
+            message_body=f"Appointment {apt.appointment_no} confirmed for {apt.scheduled_start.strftime('%Y-%m-%d %H:%M')} ({apt.bay_number or 'Bay TBA'}).",
+            status="QUEUED",
+        )
+    )
+    await db.commit()
+    return ok({"id": str(apt.id), "appointment_no": apt.appointment_no, "status": apt.status})
+
+
+@router.post("/{appointment_id}/reminder")
+async def send_appointment_reminder(
+    appointment_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("appointments", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-035: Queue customer reminder notification ahead of scheduled appointment."""
+    apt = (
+        await db.execute(
+            select(Appointment).options(selectinload(Appointment.customer)).where(Appointment.id == appointment_id)
+        )
+    ).scalar_one_or_none()
+    if not apt:
+        raise not_found("Appointment")
+    cust = apt.customer
+    ch = "TELEGRAM" if (cust and cust.telegram_chat_id) else "SMS"
+    rcpt = (cust.telegram_chat_id or cust.phone_primary) if cust else "-"
+    log = NotificationLog(
+        event_key="APPOINTMENT_REMINDER",
+        channel=ch,
+        recipient=rcpt,
+        message_body=f"Reminder: Your vehicle service appointment {apt.appointment_no} is scheduled at {apt.scheduled_start.strftime('%Y-%m-%d %H:%M')}.",
+        status="QUEUED",
+    )
+    db.add(log)
+    await db.commit()
+    return ok({"id": str(log.id), "appointment_no": apt.appointment_no, "status": "QUEUED"})
 
 
 @router.post("/{appointment_id}/cancel")

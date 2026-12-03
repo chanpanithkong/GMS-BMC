@@ -1,8 +1,10 @@
+import csv
+import io
 from datetime import date
 from decimal import Decimal
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +70,35 @@ async def list_expenses(
             }
             for e in rows
         ]
+    )
+
+
+@router.get("/export")
+async def export_expenses_csv(
+    category: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    current_user: CurrentUser = Depends(require_permission("expenses", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-113: Export filtered operational expenses to CSV."""
+    stmt = select(Expense).order_by(Expense.expense_date.desc())
+    if category:
+        stmt = stmt.where(Expense.category == category.upper())
+    if start_date:
+        stmt = stmt.where(Expense.expense_date >= start_date)
+    if end_date:
+        stmt = stmt.where(Expense.expense_date <= end_date)
+    rows = (await db.execute(stmt)).scalars().all()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Expense #", "Date", "Category", "Payee", "Description", "Amount USD", "Amount KHR", "Method", "Status"])
+    for e in rows:
+        w.writerow([e.expense_no, e.expense_date.isoformat(), e.category, e.payee_vendor, e.description, float(e.amount_usd), float(e.amount_khr), e.payment_method, e.status])
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="expenses.csv"'},
     )
 
 

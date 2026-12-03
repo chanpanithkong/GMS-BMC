@@ -102,12 +102,28 @@ class SupplierInvoiceCreateRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class SupplierUpdateRequest(BaseModel):
+    company_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    contact_person: Optional[str] = None
+    phone: Optional[str] = Field(default=None, pattern=r"^(\+855|0)[1-9][0-9]{7,8}$")
+    telegram_handle: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    tax_id: Optional[str] = None
+    payment_terms_days: Optional[int] = Field(default=None, ge=0)
+    is_active: Optional[bool] = None
+
+
 @router.get("/suppliers")
 async def list_suppliers(
+    include_inactive: bool = False,
     current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
     db: AsyncSession = Depends(get_db),
 ):
-    sups = (await db.execute(select(Supplier).order_by(Supplier.company_name))).scalars().all()
+    stmt = select(Supplier).order_by(Supplier.company_name)
+    if not include_inactive:
+        stmt = stmt.where(Supplier.is_active == True)
+    sups = (await db.execute(stmt)).scalars().all()
     pos = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.status != "CANCELLED"))).scalars().all()
     data = []
     for s in sups:
@@ -123,8 +139,10 @@ async def list_suppliers(
                 "contact_person": s.contact_person,
                 "phone": s.phone,
                 "email": s.email,
+                "address": s.address,
                 "tax_id": s.tax_id,
                 "payment_terms_days": s.payment_terms_days,
+                "is_active": s.is_active,
                 "open_pos": open_count,
                 "payable_balance_usd": round(max(0.0, received_total - paid_total), 2),
             }
@@ -139,10 +157,102 @@ async def create_supplier(
     db: AsyncSession = Depends(get_db),
 ):
     code = await next_document_number(db, "SUP", with_year=False, pad=4)
+    while (await db.execute(select(Supplier.id).where(Supplier.supplier_code == code))).first():
+        code = await next_document_number(db, "SUP", with_year=False, pad=4)
     sup = Supplier(supplier_code=code, **payload.model_dump(), created_by=current_user.id)
     db.add(sup)
     await db.commit()
     return ok({"id": str(sup.id), "supplier_code": code})
+
+
+@router.get("/suppliers/{supplier_id}")
+async def get_supplier_detail(
+    supplier_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-082 / FR-083: Supplier transaction history & AP aging breakdown."""
+    s = (await db.execute(select(Supplier).where(Supplier.id == supplier_id))).scalar_one_or_none()
+    if not s:
+        raise not_found("Supplier")
+    pos = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.supplier_id == s.id).order_by(PurchaseOrder.order_date.desc()))).scalars().all()
+    sinvs = (await db.execute(select(SupplierInvoice).where(SupplierInvoice.supplier_id == s.id).order_by(SupplierInvoice.due_date.asc()))).scalars().all()
+    pays = (await db.execute(select(SupplierPayment).where(SupplierPayment.supplier_id == s.id).order_by(SupplierPayment.payment_date.desc()))).scalars().all()
+    today = date.today()
+    aging = {"current": 0.0, "d1_30": 0.0, "d31_60": 0.0, "d61_90": 0.0, "over_90": 0.0}
+    for si in sinvs:
+        if si.status == "CANCELLED":
+            continue
+        bal = max(0.0, float(si.amount_usd) - float(si.paid_amount_usd))
+        if bal <= 0:
+            continue
+        days = (today - si.due_date).days
+        if days <= 0:
+            aging["current"] += bal
+        elif days <= 30:
+            aging["d1_30"] += bal
+        elif days <= 60:
+            aging["d31_60"] += bal
+        elif days <= 90:
+            aging["d61_90"] += bal
+        else:
+            aging["over_90"] += bal
+    return ok(
+        {
+            "id": str(s.id),
+            "supplier_code": s.supplier_code,
+            "company_name": s.company_name,
+            "contact_person": s.contact_person,
+            "phone": s.phone,
+            "email": s.email,
+            "address": s.address,
+            "tax_id": s.tax_id,
+            "payment_terms_days": s.payment_terms_days,
+            "is_active": s.is_active,
+            "aging": {k: round(v, 2) for k, v in aging.items()},
+            "purchase_orders": [{"id": str(p.id), "po_number": p.po_number, "order_date": p.order_date.isoformat(), "status": p.status, "total_amount_usd": float(p.total_amount_usd), "paid_amount_usd": float(p.paid_amount_usd)} for p in pos],
+            "supplier_invoices": [{"id": str(si.id), "invoice_no": si.invoice_no, "supplier_inv_no": si.supplier_inv_no, "due_date": si.due_date.isoformat(), "amount_usd": float(si.amount_usd), "status": si.status} for si in sinvs],
+            "payments": [{"id": str(p.id), "payment_ref": p.payment_ref, "amount_usd": float(p.amount_usd), "payment_method": p.payment_method, "payment_date": p.payment_date.isoformat()} for p in pays],
+        }
+    )
+
+
+@router.patch("/suppliers/{supplier_id}")
+async def update_supplier(
+    supplier_id: uuid.UUID,
+    payload: SupplierUpdateRequest,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "update")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-081: Edit supplier profile & credit terms."""
+    s = (await db.execute(select(Supplier).where(Supplier.id == supplier_id))).scalar_one_or_none()
+    if not s:
+        raise not_found("Supplier")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(s, k, v)
+    await db.commit()
+    return ok({"id": str(s.id), "updated": True})
+
+
+@router.delete("/suppliers/{supplier_id}")
+async def deactivate_or_delete_supplier(
+    supplier_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "delete")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-085: Deactivate supplier when linked to transactions; otherwise delete."""
+    s = (await db.execute(select(Supplier).where(Supplier.id == supplier_id))).scalar_one_or_none()
+    if not s:
+        raise not_found("Supplier")
+    has_tx = bool((await db.execute(select(PurchaseOrder.id).where(PurchaseOrder.supplier_id == s.id).limit(1))).first())
+    if has_tx:
+        s.is_active = False
+        mode = "soft_deactivated"
+    else:
+        await db.delete(s)
+        mode = "hard_deleted"
+    await db.commit()
+    return ok({"id": str(supplier_id), "mode": mode})
 
 
 @router.get("/purchase-requisitions")
@@ -264,6 +374,29 @@ async def approve_po(
     if not po:
         raise not_found("Purchase Order")
     po.status = "APPROVED"
+    await db.commit()
+    return ok({"id": str(po.id), "status": po.status})
+
+
+class POCancelRequest(BaseModel):
+    reason: str = Field(..., min_length=5)
+
+
+@router.post("/purchase-orders/{po_id}/cancel")
+async def cancel_po(
+    po_id: uuid.UUID,
+    payload: POCancelRequest,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "cancel")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-088 / BR-PUR-01: Cancel Purchase Order when no goods have been received yet."""
+    po = (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id))).scalar_one_or_none()
+    if not po:
+        raise not_found("Purchase Order")
+    if po.status in ("PARTIAL_RECEIVED", "RECEIVED", "CANCELLED"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot cancel PO in status {po.status}")
+    po.status = "CANCELLED"
+    po.cancellation_reason = payload.reason.strip()
     await db.commit()
     return ok({"id": str(po.id), "status": po.status})
 

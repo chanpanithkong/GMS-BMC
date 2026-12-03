@@ -10,7 +10,7 @@ from app.core.deps import CurrentUser, require_permission
 from app.core.exceptions import not_found
 from app.models.auth import User
 from app.models.crm import Appointment, Customer, Vehicle
-from app.models.finance import Expense, Invoice, InvoiceItem, Payment, Refund
+from app.models.finance import CustomerDeposit, Expense, Invoice, InvoiceItem, Payment, Refund
 from app.models.inventory import (
     InventoryLedger,
     InventoryStock,
@@ -388,7 +388,8 @@ async def export_accounting_journal(
         if vat_out > 0:
             journal.append({"date": d.isoformat(), "source": inv.invoice_number, "account": "2200 VAT Output", "debit": 0.0, "credit": vat_out})
 
-    acc_map = {"CASH_USD": "1110 Cash on Hand - USD", "CASH_KHR": "1111 Cash on Hand - KHR", "BANK": "1120 Bank - USD", "KHQR": "1130 KHQR Clearing", "CARD": "1130 KHQR / Card Clearing"}
+    deps = (await db.execute(select(CustomerDeposit))).scalars().all()
+    acc_map = {"CASH_USD": "1110 Cash on Hand - USD", "CASH_KHR": "1111 Cash on Hand - KHR", "BANK": "1120 Bank - USD", "KHQR": "1130 KHQR Clearing", "CARD": "1130 KHQR / Card Clearing", "ADVANCE_DEPOSIT": "2150 Customer Advances"}
     for p in pays:
         d = p.paid_at.date()
         if start_date and d < start_date:
@@ -398,6 +399,15 @@ async def export_accounting_journal(
         amt = round(float(p.amount_usd_equiv), 2)
         journal.append({"date": d.isoformat(), "source": p.payment_no, "account": acc_map.get(p.method, "1110 Cash"), "debit": amt, "credit": 0.0})
         journal.append({"date": d.isoformat(), "source": p.payment_no, "account": "1200 Accounts Receivable", "debit": 0.0, "credit": amt})
+    for dep in deps:
+        d = dep.created_at.date()
+        if start_date and d < start_date:
+            continue
+        if end_date and d > end_date:
+            continue
+        amt = round(float(dep.amount_usd), 2)
+        journal.append({"date": d.isoformat(), "source": dep.deposit_no, "account": acc_map.get(dep.method, "1110 Cash"), "debit": amt, "credit": 0.0})
+        journal.append({"date": d.isoformat(), "source": dep.deposit_no, "account": "2150 Customer Advances", "debit": 0.0, "credit": amt})
 
     for ex in exps:
         if start_date and ex.expense_date < start_date:

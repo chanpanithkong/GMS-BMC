@@ -478,12 +478,12 @@ async def test_srs_v1_warranty_refund_journal_and_reports(client: AsyncClient):
     code = generate_totp_code(secret)
     assert (await client.post("/api/v1/auth/mfa/enable", headers=own_h, json={"code": code})).status_code == 200
 
-    r_mfa_challenge = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "Admin@2026!"})
+    r_mfa_challenge = await client.post("/api/v1/auth/login", json={"username": "owner", "password": "Owner@2026!"})
     assert r_mfa_challenge.status_code == 200 and r_mfa_challenge.json()["data"]["mfa_required"] is True
 
-    r_mfa_login = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "Admin@2026!", "totp_code": generate_totp_code(secret)})
+    r_mfa_login = await client.post("/api/v1/auth/login", json={"username": "owner", "password": "Owner@2026!", "totp_code": generate_totp_code(secret)})
     assert r_mfa_login.status_code == 200 and r_mfa_login.json()["data"]["access_token"]
-    assert (await client.post("/api/v1/auth/mfa/disable", headers=own_h, json={"password": "Admin@2026!"})).status_code == 200
+    assert (await client.post("/api/v1/auth/mfa/disable", headers=own_h, json={"password": "Owner@2026!"})).status_code == 200
 
     r_sess = await client.get("/api/v1/auth/sessions", headers=own_h)
     assert r_sess.status_code == 200 and len(r_sess.json()["data"]) >= 1
@@ -508,5 +508,113 @@ async def test_srs_v1_warranty_refund_journal_and_reports(client: AsyncClient):
 
     r_job = await client.post("/api/v1/system/jobs/run", headers=own_h)
     assert r_job.status_code == 200 and r_job.json()["data"]["status"] == "SUCCESS"
+
+    # Phase 2 Workshop Ops: FR-010/012 Customers, FR-029/030/035 Appointments, FR-044/045/047/052/055/058 Work Orders
+    r_c1 = await client.post("/api/v1/customers", headers=adv_h, json={"name_en": "Phase2 Cust", "phone_primary": "012889900", "customer_type": "INDIVIDUAL"})
+    assert r_c1.status_code == 201
+    c1_id = r_c1.json()["data"]["id"]
+    r_cdup = await client.post("/api/v1/customers", headers=adv_h, json={"name_en": "Phase2 Dup", "phone_primary": "012889900", "customer_type": "INDIVIDUAL"})
+    assert r_cdup.status_code == 409
+    r_cdel = await client.delete(f"/api/v1/customers/{c1_id}", headers=own_h)
+    assert r_cdel.status_code == 200 and r_cdel.json()["data"]["mode"] == "hard_deleted"
+
+    apts = (await client.get("/api/v1/appointments", headers=adv_h)).json()["data"]
+    if apts:
+        apt_id = apts[0]["id"]
+        assert (await client.post(f"/api/v1/appointments/{apt_id}/confirm", headers=adv_h)).status_code in (200, 400)
+        assert (await client.post(f"/api/v1/appointments/{apt_id}/reminder", headers=adv_h)).status_code == 200
+
+    vehs_p2 = (await client.get("/api/v1/vehicles", headers=adv_h)).json()["data"]
+    cust_p2 = (await client.get("/api/v1/customers", headers=adv_h)).json()["data"]
+    r_wo2 = await client.post(
+        "/api/v1/work-orders",
+        headers=own_h,
+        json={
+            "customer_id": cust_p2[0]["id"],
+            "vehicle_id": vehs_p2[0]["id"],
+            "customer_complaints": "Phase 2 suspension noise",
+            "allow_multiple_wo_override": True,
+            "services": [{"description_en": "Suspension Diagnosis", "estimated_hours": 1, "unit_price_usd": 40}],
+            "parts": [{"spare_part_id": parts_list[0]["id"], "requested_qty": 99999}],
+        },
+    )
+    assert r_wo2.status_code == 201
+    wo2_id = r_wo2.json()["data"]["id"]
+
+    # FR-044 diagnosis + FR-047 discount authority cap (advisor > 5% rejected, owner allowed)
+    assert (await client.patch(f"/api/v1/work-orders/{wo2_id}", headers=adv_h, json={"discount_usd": 500000.0})).status_code == 403
+    assert (await client.patch(f"/api/v1/work-orders/{wo2_id}", headers=adv_h, json={"diagnostic_notes": "Worn bushing", "discount_usd": 1.0})).status_code == 200
+
+    # FR-045 sublets & FR-052 shortage PO creation
+    r_sub = await client.post(f"/api/v1/work-orders/{wo2_id}/sublets", headers=adv_h, json={"vendor_name": "Wheel Align Co", "description": "3D Alignment", "cost_usd": 15, "charge_usd": 25})
+    assert r_sub.status_code == 201
+    assert (await client.post(f"/api/v1/work-orders/{wo2_id}/create-po", headers=own_h)).status_code == 201
+
+    # FR-058 cancel cleanly returns order
+    assert (await client.patch(f"/api/v1/work-orders/{wo2_id}/status", headers=own_h, json={"new_status": "CANCELLED", "reason": "Phase 2 test cancellation complete"})).status_code == 200
+
+    # Phase 3 Purchasing & Finance: FR-081/082/083/085 Suppliers, FR-088 Cancel PO, FR-108 Send Invoice, FR-113 Expense CSV
+    r_sup3 = await client.post("/api/v1/suppliers", headers=own_h, json={"company_name": "Phase3 Test Auto Parts", "phone": "012778899", "payment_terms_days": 30})
+    assert r_sup3.status_code == 201
+    sup3_id = r_sup3.json()["data"]["id"]
+    assert (await client.get(f"/api/v1/suppliers/{sup3_id}", headers=own_h)).status_code == 200
+    assert (await client.patch(f"/api/v1/suppliers/{sup3_id}", headers=own_h, json={"contact_person": "Mr. Sok"})).status_code == 200
+    r_po3 = await client.post("/api/v1/purchase-orders", headers=own_h, json={"supplier_id": sup3_id, "items": [{"part_id": parts_list[0]["id"], "qty": 2, "unit_cost_usd": 9.0}]})
+    assert r_po3.status_code == 201
+    po3_id = r_po3.json()["data"]["id"]
+    assert (await client.post(f"/api/v1/purchase-orders/{po3_id}/cancel", headers=own_h, json={"reason": "No longer required"})).status_code == 200
+    assert (await client.delete(f"/api/v1/suppliers/{sup3_id}", headers=own_h)).json()["data"]["mode"] == "soft_deactivated"
+
+    assert (await client.post(f"/api/v1/invoices/{inv2_id}/send", headers=adv_h)).status_code == 200
+    r_exp_csv = await client.get("/api/v1/expenses/export", headers=acc_h)
+    assert r_exp_csv.status_code == 200 and b"Expense #" in r_exp_csv.content
+
+    # Phase 4 Warranty & After-Service + EX-06/EX-07 Customer Advance Deposits
+    r_w4 = await client.post(
+        "/api/v1/warranties",
+        headers=own_h,
+        json={"vehicle_id": vehs_p2[0]["id"], "coverage_type": "WORKMANSHIP", "coverage_notes": "Phase 4 AC Compressor Guarantee", "warranty_days": 15, "mileage_limit_km": 1000},
+    )
+    assert r_w4.status_code == 201
+    w4_id = r_w4.json()["data"]["id"]
+    assert (await client.post("/api/v1/warranties/notify-expiring?days=30", headers=adv_h)).json()["data"]["notified_count"] >= 1
+    r_c4 = await client.post(
+        "/api/v1/warranties/claims",
+        headers=own_h,
+        json={"warranty_id": w4_id, "mileage_at_claim": 999999, "issue_description": "Goodwill warranty override check", "goodwill_override": True, "supplier_claim_ref": "OEM-77"},
+    )
+    assert r_c4.status_code == 201
+    c4_id = r_c4.json()["data"]["id"]
+    assert (await client.post(f"/api/v1/warranties/claims/{c4_id}/approve", headers=own_h)).status_code == 200
+    assert (await client.post(f"/api/v1/warranties/claims/{c4_id}/complete", headers=own_h, json={"cost_usd": 12.50})).status_code == 200
+
+    r_m4 = await client.post(
+        "/api/v1/maintenance-schedules",
+        headers=adv_h,
+        json={"vehicle_id": vehs_p2[0]["id"], "service_name": "Brake Fluid Flush", "due_date": "2027-01-15", "due_mileage_km": 60000},
+    )
+    assert r_m4.status_code == 201
+
+    r_dep = await client.post(
+        "/api/v1/deposits",
+        headers=own_h,
+        json={"customer_id": cust_p2[0]["id"], "amount_usd": 25.00, "method": "CASH_USD", "notes": "Parts advance"},
+    )
+    assert r_dep.status_code == 201
+    dep_id = r_dep.json()["data"]["id"]
+    r_inv_open = await client.post(
+        "/api/v1/invoices",
+        headers=own_h,
+        json={"customer_id": cust_p2[0]["id"], "items": [{"item_type": "SERVICE", "description_en": "AC Leak Check", "quantity": 1, "unit_price_usd": 40.0}]},
+    )
+    assert r_inv_open.status_code == 201
+    open_inv_id = r_inv_open.json()["data"]["id"]
+    r_app = await client.post(f"/api/v1/deposits/{dep_id}/apply", headers=own_h, json={"invoice_id": open_inv_id})
+    assert r_app.status_code == 200 and r_app.json()["data"]["applied_usd"] == 25.0
+    r_jrn = await client.get("/api/v1/reports/accounting-journal", headers=acc_h)
+    assert r_jrn.status_code == 200 and r_jrn.json()["data"]["balanced"] is True
+
+
+
 
 

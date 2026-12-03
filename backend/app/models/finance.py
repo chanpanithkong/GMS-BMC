@@ -189,3 +189,19 @@ class Notification(Base, UUIDMixin):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class CustomerDeposit(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "customer_deposits"
+
+    deposit_no: Mapped[str] = mapped_column(String(25), unique=True, nullable=False, index=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False, index=True)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    applied_amount_usd: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0.0000"), nullable=False)
+    method: Mapped[str] = mapped_column(String(30), default="CASH_USD", nullable=False)
+    currency: Mapped[str] = mapped_column(String(5), default="USD", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN", nullable=False, index=True)  # OPEN, PARTIAL, APPLIED
+    applied_invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    customer: Mapped["Customer"] = relationship("Customer")

@@ -10,8 +10,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["var(--font-khmer)", "Inter", "Khmer OS Battambang", "Battambang", "Segoe UI", "system-ui", "sans-serif"],
-        khmer: ["var(--font-khmer)", "Khmer OS Battambang", "Battambang", "sans-serif"],
+        sans: ["var(--font-geist-sans)", "var(--font-khmer)", "ui-sans-serif", "system-ui", "sans-serif"],
+        mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+        khmer: ["var(--font-khmer)", "Kantumruy Pro", "sans-serif"],
       },
       colors: {
         background: "var(--background)",

@@ -21,6 +21,7 @@ interface VehicleRow {
   transmission: string;
   color?: string;
   current_odometer_km: number;
+  photo_urls?: string[];
 }
 
 interface CustomerOption {
@@ -40,6 +41,21 @@ interface VehicleHistoryData {
     created_at: string;
     services: string[];
     parts: { name: string; qty: number }[];
+  }[];
+  inspections?: {
+    id: string;
+    inspection_no: string;
+    odometer_km: number;
+    fuel_level: string;
+    customer_approved: boolean;
+    damage_notes?: string;
+    created_at: string;
+  }[];
+  mileage_history?: {
+    source: string;
+    ref: string;
+    km: number;
+    date: string;
   }[];
 }
 
@@ -360,7 +376,88 @@ export default function VehiclesPage() {
 
       <Modal open={Boolean(history)} onClose={() => setHistory(null)} title={`Lifetime Service Dossier — ${history?.vehicle.license_plate}`} maxWidth="max-w-3xl">
         {history && (
-          <div className="space-y-3 text-sm">
+          <div className="space-y-4 text-sm">
+            <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">{tr("Vehicle Photos")} ({(history.vehicle.photo_urls || []).length})</span>
+                {can("vehicles", "update") && (
+                  <label className="inline-flex cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent">
+                    {tr("Upload Photo")}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const fd = new FormData();
+                        fd.append("file", f);
+                        fd.append("entity_type", "VEHICLE");
+                        fd.append("entity_id", history.vehicle.id);
+                        const up = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
+                        const nextUrls = [...(history.vehicle.photo_urls || []), up.url];
+                        await apiFetch(`/vehicles/${history.vehicle.id}`, {
+                          method: "PATCH",
+                          body: JSON.stringify({ photo_urls: nextUrls }),
+                        });
+                        await openHistory(history.vehicle.id);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+              {(history.vehicle.photo_urls || []).length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {(history.vehicle.photo_urls || []).map((u, idx) => (
+                    <a key={idx} href={u} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border bg-card p-1">
+                      <img src={u} alt={`Vehicle photo ${idx + 1}`} className="h-16 w-24 object-cover rounded" />
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">{tr("No vehicle photos attached yet.")}</div>
+              )}
+            </div>
+
+            {(history.mileage_history || []).length > 0 && (() => {
+              const pts = [...(history.mileage_history || [])].sort((a, b) => a.km - b.km);
+              const maxKm = Math.max(...pts.map((p) => p.km), 1);
+              const minKm = Math.min(...pts.map((p) => p.km));
+              const span = Math.max(maxKm - minKm, 1);
+              const coords = pts.map((p, i) => {
+                const x = pts.length === 1 ? 160 : 18 + (i / (pts.length - 1)) * 284;
+                const y = pts.length === 1 ? 36 : 64 - ((p.km - minKm) / span) * 48;
+                return { x, y, ...p };
+              });
+              const poly = coords.map((c) => `${c.x},${c.y}`).join(" ");
+              return (
+                <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                    <span>{tr("Mileage Chart")}</span>
+                    <span className="font-mono text-muted-foreground">{minKm.toLocaleString()} → {maxKm.toLocaleString()} km</span>
+                  </div>
+                  <svg viewBox="0 0 320 80" className="w-full h-20 rounded-lg bg-card border border-border/60">
+                    {coords.length > 1 && <polyline fill="none" stroke="currentColor" strokeWidth="2.2" className="text-primary" points={poly} />}
+                    {coords.map((c, idx) => (
+                      <g key={idx}>
+                        <circle cx={c.x} cy={c.y} r="4" className="fill-primary" />
+                        <text x={c.x} y={Math.max(12, c.y - 7)} textAnchor="middle" className="fill-muted-foreground text-[8px] font-mono">
+                          {c.km.toLocaleString()}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                  <div className="flex flex-wrap gap-2">
+                    {pts.map((m, i) => (
+                      <Badge key={i} tone="blue">
+                        {m.ref}: {m.km.toLocaleString()} km
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {history.work_orders.length === 0 ? (
               <div className="text-muted-foreground">No historical work orders recorded yet.</div>
             ) : (

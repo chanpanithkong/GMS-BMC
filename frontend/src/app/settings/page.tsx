@@ -128,6 +128,8 @@ export default function SettingsPage() {
   const makesPager = usePagination(makes);
   const insTplPager = usePagination(insTemplates);
   const seqsPager = usePagination(sysHealth?.sequences || []);
+  const jobsPager = usePagination(sysHealth?.jobs || []);
+  const [seqEdits, setSeqEdits] = useState<Record<string, string>>({});
   const [editRole, setEditRole] = useState<RoleRow | null>(null);
   const [rolePermsDraft, setRolePermsDraft] = useState<RolePerm[]>([]);
   const [savedMsg, setSavedMsg] = useState("");
@@ -707,6 +709,21 @@ export default function SettingsPage() {
             </div>
           </Card>
 
+          <Card className="p-4 space-y-3">
+            <h3 className="text-sm font-semibold">{tr("Integrations & Gateways")}</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {(sysHealth.integrations || []).map((integ) => (
+                <div key={integ.key} className="rounded-xl border border-border bg-muted/30 p-3 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">{integ.name}</span>
+                    <Badge tone={integ.status === "CONFIGURED" ? "emerald" : integ.status === "STANDBY" ? "amber" : "blue"}>{integ.status}</Badge>
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-muted-foreground">{integ.endpoint}</div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
           <Card className="p-4 overflow-x-auto space-y-3">
             <h3 className="text-sm font-semibold">{tr("Document Numbering Sequences")}</h3>
             <table className="w-full text-left text-xs">
@@ -715,6 +732,7 @@ export default function SettingsPage() {
                   <th className="py-2 px-2">Document Type</th>
                   <th className="py-2 px-2">Year</th>
                   <th className="py-2 px-2">Last Sequence #</th>
+                  {can("settings", "manage") && <th className="py-2 px-2">Update</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -723,11 +741,77 @@ export default function SettingsPage() {
                     <td className="py-2.5 px-2 font-mono font-bold">{sq.doc_type}</td>
                     <td className="py-2.5 px-2">{sq.year}</td>
                     <td className="py-2.5 px-2 font-mono">{sq.last_number}</td>
+                    {can("settings", "manage") && (
+                      <td className="py-2.5 px-2">
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            min={0}
+                            className="h-8 w-24 font-mono text-xs"
+                            value={seqEdits[sq.id] ?? String(sq.last_number)}
+                            onChange={(e) => setSeqEdits((prev) => ({ ...prev, [sq.id]: e.target.value }))}
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              const nextNum = Number(seqEdits[sq.id] ?? sq.last_number);
+                              await apiFetch(`/system/sequences/${sq.id}`, {
+                                method: "PATCH",
+                                body: JSON.stringify({ last_number: nextNum }),
+                              });
+                              await load();
+                            }}
+                          >
+                            {tr("Set Counter")}
+                          </Button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
             <PaginationBar page={seqsPager.page} totalPages={seqsPager.totalPages} totalItems={seqsPager.totalItems} pageSize={seqsPager.pageSize} onPageChange={seqsPager.setPage} onPageSizeChange={seqsPager.setPageSize} />
+          </Card>
+
+          <Card className="p-4 overflow-x-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">{tr("Background Jobs")}</h3>
+              {can("settings", "manage") && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    await apiFetch("/system/jobs/run", { method: "POST" });
+                    await load();
+                  }}
+                >
+                  {tr("Run Housekeeping")}
+                </Button>
+              )}
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border uppercase text-muted-foreground">
+                  <th className="py-2 px-2">Job</th>
+                  <th className="py-2 px-2">Status</th>
+                  <th className="py-2 px-2">Summary</th>
+                  <th className="py-2 px-2">Ran At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {jobsPager.pagedItems.map((jb) => (
+                  <tr key={jb.id}>
+                    <td className="py-2 px-2 font-mono font-semibold">{jb.job_name}</td>
+                    <td className="py-2 px-2"><Badge tone="emerald">{jb.status}</Badge></td>
+                    <td className="py-2 px-2 text-muted-foreground">{jb.summary || "-"}</td>
+                    <td className="py-2 px-2 text-muted-foreground">{new Date(jb.ran_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <PaginationBar page={jobsPager.page} totalPages={jobsPager.totalPages} totalItems={jobsPager.totalItems} pageSize={jobsPager.pageSize} onPageChange={jobsPager.setPage} onPageSizeChange={jobsPager.setPageSize} />
           </Card>
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

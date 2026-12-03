@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import conflict, not_found, unprocessable
 from app.models.crm import Customer, Vehicle, VehicleMake, VehicleModel, VehicleOwnershipTransfer
-from app.models.workshop import WorkOrder
+from app.models.workshop import VehicleInspection, WorkOrder
 from app.schemas.common import ok
 from app.services.common import record_audit_log
 
@@ -216,6 +216,19 @@ async def get_vehicle_history(
             .order_by(VehicleOwnershipTransfer.transferred_at.desc())
         )
     ).scalars().all()
+    inspections = (
+        await db.execute(
+            select(VehicleInspection)
+            .where(VehicleInspection.vehicle_id == v.id)
+            .order_by(VehicleInspection.created_at.desc())
+        )
+    ).scalars().all()
+    mileage_history = sorted(
+        [{"source": "WO", "ref": w.wo_number, "km": w.odometer_in_km, "date": w.created_at.isoformat()} for w in wos]
+        + [{"source": "INSP", "ref": i.inspection_no, "km": i.odometer_km, "date": i.created_at.isoformat()} for i in inspections]
+        + ([{"source": "CURRENT", "ref": v.license_plate, "km": v.current_odometer_km, "date": v.updated_at.isoformat()}] if v.updated_at else []),
+        key=lambda x: x["date"],
+    )
 
     return ok(
         {
@@ -245,6 +258,19 @@ async def get_vehicle_history(
                 }
                 for w in wos
             ],
+            "inspections": [
+                {
+                    "id": str(i.id),
+                    "inspection_no": i.inspection_no,
+                    "odometer_km": i.odometer_km,
+                    "fuel_level": i.fuel_level,
+                    "customer_approved": i.customer_approved,
+                    "damage_notes": i.damage_notes,
+                    "created_at": i.created_at.isoformat(),
+                }
+                for i in inspections
+            ],
+            "mileage_history": mileage_history,
             "ownership_transfers": [
                 {
                     "from_customer_id": str(t.from_customer_id),

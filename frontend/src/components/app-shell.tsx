@@ -422,7 +422,7 @@ function NotificationsDropdown({
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, loading, lang, setLang, exchangeRate, t, tr, can, logout } = useAuth();
+  const { user, loading, lang, setLang, exchangeRate, branches, activeBranchId, setActiveBranchId, t, tr, can, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
@@ -726,6 +726,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
               </div>
+
+              {/* Branch Switcher Pill (FR-136) */}
+              {branches.length > 0 && (
+                <select
+                  aria-label="Active Branch"
+                  value={activeBranchId}
+                  onChange={(e) => setActiveBranchId(e.target.value)}
+                  className={cn(CONTROL, "hidden max-w-44 cursor-pointer px-3 text-xs font-medium lg:inline-flex")}
+                >
+                  <option value="">{tr("All Branches")}</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} · {lang === "km" && b.name_km ? b.name_km : b.name_en}
+                    </option>
+                  ))}
+                </select>
+              )}
 
               {/* Active FX Rate Pill */}
               <span

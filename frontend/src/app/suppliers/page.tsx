@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Eye, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, statusTone, usePagination } from "@/components/ui";
 
 interface SupplierRow {
   id: string;
@@ -13,7 +13,10 @@ interface SupplierRow {
   contact_person?: string;
   phone: string;
   email?: string;
+  address?: string;
+  tax_id?: string;
   payment_terms_days: number;
+  is_active?: boolean;
   open_pos: number;
   payable_balance_usd: number;
 }
@@ -28,6 +31,12 @@ interface SupplierPaymentRow {
   payment_date: string;
 }
 
+interface SupplierDetail extends SupplierRow {
+  aging: { current: number; d1_30: number; d31_60: number; d61_90: number; over_90: number };
+  purchase_orders: { id: string; po_number: string; order_date: string; status: string; total_amount_usd: number; paid_amount_usd: number }[];
+  supplier_invoices: { id: string; invoice_no: string; supplier_inv_no: string; due_date: string; amount_usd: number; status: string }[];
+}
+
 export default function SuppliersPage() {
   const { t, tr, can } = useAuth();
   const [tab, setTab] = useState<"suppliers" | "payments">("suppliers");
@@ -36,6 +45,8 @@ export default function SuppliersPage() {
   const pager = usePagination(rows);
   const payPager = usePagination(supPays);
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<SupplierDetail | null>(null);
   const [err, setErr] = useState("");
   const [form, setForm] = useState({
     company_name: "",
@@ -59,15 +70,18 @@ export default function SuppliersPage() {
     load();
   }, [load]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      await apiFetch("/suppliers", {
-        method: "POST",
-        body: JSON.stringify({ ...form, payment_terms_days: Number(form.payment_terms_days) }),
-      });
+      const payload = { ...form, payment_terms_days: Number(form.payment_terms_days) };
+      if (editingId) {
+        await apiFetch(`/suppliers/${editingId}`, { method: "PATCH", body: JSON.stringify(payload) });
+      } else {
+        await apiFetch("/suppliers", { method: "POST", body: JSON.stringify(payload) });
+      }
       setOpen(false);
+      setEditingId(null);
       await load();
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Failed to save supplier");
@@ -81,7 +95,14 @@ export default function SuppliersPage() {
         subtitle="Spare parts vendors, credit payment terms & Accounts Payable balances"
         action={
           can("purchasing", "create") && (
-            <Button variant="secondary" onClick={() => setOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingId(null);
+                setForm({ company_name: "", contact_person: "", phone: "", email: "", tax_id: "", payment_terms_days: "30" });
+                setOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4" /> {tr("Register Supplier")}
             </Button>
           )
@@ -110,6 +131,7 @@ export default function SuppliersPage() {
                   <th className="py-3 px-2">{tr("Terms")}</th>
                   <th className="py-3 px-2">{tr("Open POs")}</th>
                   <th className="py-3 px-2">{tr("Payable Balance")}</th>
+                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -122,6 +144,44 @@ export default function SuppliersPage() {
                     <td className="py-3 px-2">Net {s.payment_terms_days}</td>
                     <td className="py-3 px-2">{s.open_pos}</td>
                     <td className="py-3 px-2 font-semibold text-amber-700">{formatUSD(s.payable_balance_usd)}</td>
+                    <td className="py-3 px-2 text-right space-x-1">
+                      <Button size="sm" variant="outline" onClick={async () => setDetail(await apiFetch<SupplierDetail>(`/suppliers/${s.id}`))}>
+                        <Eye className="h-3.5 w-3.5" /> {tr("Aging")}
+                      </Button>
+                      {can("purchasing", "update") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingId(s.id);
+                            setForm({
+                              company_name: s.company_name,
+                              contact_person: s.contact_person || "",
+                              phone: s.phone,
+                              email: s.email || "",
+                              tax_id: s.tax_id || "",
+                              payment_terms_days: String(s.payment_terms_days),
+                            });
+                            setOpen(true);
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {can("purchasing", "delete") && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            if (!window.confirm(tr("Deactivate or delete this supplier?"))) return;
+                            await apiFetch(`/suppliers/${s.id}`, { method: "DELETE" });
+                            await load();
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -159,8 +219,8 @@ export default function SuppliersPage() {
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Register Supplier">
-        <form onSubmit={handleCreate} className="space-y-3">
+      <Modal open={open} onClose={() => { setOpen(false); setEditingId(null); }} title={editingId ? tr("Edit Supplier") : "Register Supplier"}>
+        <form onSubmit={handleCreateOrSave} className="space-y-3">
           <Input placeholder="Company Name*" value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
             <Input placeholder="Contact Person" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} />
@@ -174,6 +234,40 @@ export default function SuppliersPage() {
             <Button type="submit" variant="secondary">Save Supplier</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title={detail ? `${detail.supplier_code} — ${detail.company_name}` : ""} maxWidth="max-w-3xl">
+        {detail && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-5 gap-2">
+              {[
+                ["Current", detail.aging.current],
+                ["1-30 Days", detail.aging.d1_30],
+                ["31-60 Days", detail.aging.d31_60],
+                ["61-90 Days", detail.aging.d61_90],
+                ["> 90 Days", detail.aging.over_90],
+              ].map(([lbl, val]) => (
+                <div key={String(lbl)} className="rounded-lg border border-border bg-muted/30 p-2.5">
+                  <div className="text-[10px] uppercase text-muted-foreground">{lbl}</div>
+                  <div className="mt-0.5 font-mono text-sm font-bold text-foreground">{formatUSD(Number(val))}</div>
+                </div>
+              ))}
+            </div>
+            <div>
+              <h4 className="mb-1.5 font-semibold text-foreground">Purchase Orders ({detail.purchase_orders.length})</h4>
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {detail.purchase_orders.map((po) => (
+                  <div key={po.id} className="flex items-center justify-between rounded border border-border px-2.5 py-1.5">
+                    <span className="font-mono font-bold">{po.po_number}</span>
+                    <span>{po.order_date}</span>
+                    <Badge tone={statusTone(po.status)}>{po.status}</Badge>
+                    <span className="font-semibold">{formatUSD(po.total_amount_usd)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

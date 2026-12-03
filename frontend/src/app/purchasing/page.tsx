@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, PackagePlus, FileDown, RotateCcw, Banknote, CheckCircle } from "lucide-react";
+import { Plus, PackagePlus, FileDown, RotateCcw, Banknote, CheckCircle, XCircle, Receipt } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
@@ -93,6 +93,9 @@ export default function PurchasingPage() {
   const [retForm, setRetForm] = useState({ part_id: "", quantity: "1", reason: "Damaged / Defective on arrival" });
   const [err, setErr] = useState("");
   const [supInvNo, setSupInvNo] = useState("");
+  const [grnPhotoUrl, setGrnPhotoUrl] = useState("");
+  const [siOpen, setSiOpen] = useState(false);
+  const [siForm, setSiForm] = useState({ supplier_id: "", purchase_order_id: "", supplier_inv_no: "", due_date: "", amount_usd: "" });
   const [poForm, setPoForm] = useState({ supplier_id: "", part_id: "", qty: "10", unit_cost_usd: "10.00" });
 
   const load = useCallback(async () => {
@@ -131,6 +134,28 @@ export default function PurchasingPage() {
     await load();
   };
 
+  const handleCreateSI = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/supplier-invoices", {
+        method: "POST",
+        body: JSON.stringify({
+          supplier_id: siForm.supplier_id,
+          purchase_order_id: siForm.purchase_order_id || undefined,
+          supplier_inv_no: siForm.supplier_inv_no,
+          due_date: siForm.due_date || undefined,
+          amount_usd: Number(siForm.amount_usd),
+        }),
+      });
+      setSiOpen(false);
+      setTab("si");
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to record supplier invoice");
+    }
+  };
+
   const handleReceiveGRN = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!grnTarget) return;
@@ -139,6 +164,7 @@ export default function PurchasingPage() {
       body: JSON.stringify({
         po_id: grnTarget.id,
         supplier_inv_no: supInvNo || "SUP-DELIVERY",
+        notes: grnPhotoUrl ? `Delivery photo: ${grnPhotoUrl}` : undefined,
         items: grnTarget.items.map((it) => ({
           part_id: it.spare_part_id,
           received_qty: Math.max(0.1, it.ordered_qty - it.received_qty),
@@ -147,6 +173,7 @@ export default function PurchasingPage() {
       }),
     });
     setGrnTarget(null);
+    setGrnPhotoUrl("");
     await load();
   };
 
@@ -204,7 +231,7 @@ export default function PurchasingPage() {
         subtitle="Purchase Orders (PO) & Goods Received Notes (GRN) with automated Weighted Average Cost (WAC)"
         action={
           can("purchasing", "create") && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -214,6 +241,9 @@ export default function PurchasingPage() {
                 }}
               >
                 {tr("Generate PO (Low Stock)")}
+              </Button>
+              <Button variant="outline" onClick={() => { setErr(""); setSiOpen(true); }}>
+                <Receipt className="h-4 w-4" /> {tr("Record Supplier Invoice")}
               </Button>
               <Button variant="secondary" onClick={() => setPoOpen(true)}>
                 <Plus className="h-4 w-4" /> {tr("New Purchase Order")}
@@ -276,6 +306,20 @@ export default function PurchasingPage() {
                     {["APPROVED", "PARTIAL_RECEIVED"].includes(p.status) && can("purchasing", "create") && (
                       <Button size="sm" variant="secondary" onClick={() => setGrnTarget(p)}>
                         <PackagePlus className="h-3.5 w-3.5" /> {tr("Receive GRN")}
+                      </Button>
+                    )}
+                    {["DRAFT", "APPROVED"].includes(p.status) && can("purchasing", "cancel") && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          const reason = window.prompt("Cancel PO reason (min 5 chars):", "Cancelled by buyer");
+                          if (!reason || reason.trim().length < 5) return;
+                          await apiFetch(`/purchase-orders/${p.id}/cancel`, { method: "POST", body: JSON.stringify({ reason }) });
+                          await load();
+                        }}
+                      >
+                        <XCircle className="h-3.5 w-3.5 text-rose-600" />
                       </Button>
                     )}
                     {p.paid_amount_usd < p.total_amount_usd && can("purchasing", "approve") && (
@@ -445,6 +489,27 @@ export default function PurchasingPage() {
             Receiving all remaining items will atomically increment warehouse stock and recalculate Weighted Average Cost (BR-016).
           </div>
           <Input placeholder="Supplier Delivery Note / Invoice #" value={supInvNo} onChange={(e) => setSupInvNo(e.target.value)} required />
+          <div className="flex items-center gap-2">
+            <Input placeholder="Delivery Note Photo URL" value={grnPhotoUrl} onChange={(e) => setGrnPhotoUrl(e.target.value)} />
+            <label className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 py-2 text-xs font-medium text-foreground hover:bg-accent">
+              {tr("Upload Delivery Photo")}
+              <input
+                type="file"
+                accept="image/*,.pdf"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f || !grnTarget) return;
+                  const fd = new FormData();
+                  fd.append("file", f);
+                  fd.append("entity_type", "GRN");
+                  fd.append("entity_id", grnTarget.id);
+                  const up = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
+                  setGrnPhotoUrl(up.url);
+                }}
+              />
+            </label>
+          </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setGrnTarget(null)}>Cancel</Button>
             <Button type="submit" variant="secondary">Confirm Stock Intake</Button>
@@ -482,6 +547,39 @@ export default function PurchasingPage() {
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setRetTarget(null)}>{tr("Cancel")}</Button>
             <Button type="submit" variant="secondary">{tr("Submit Return")}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={siOpen} onClose={() => setSiOpen(false)} title={tr("Record Supplier Invoice")}>
+        <form onSubmit={handleCreateSI} className="space-y-3">
+          <Select value={siForm.supplier_id} onChange={(e) => setSiForm({ ...siForm, supplier_id: e.target.value })} required>
+            <option value="">Select Supplier...</option>
+            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.company_name}</option>)}
+          </Select>
+          <Select
+            value={siForm.purchase_order_id}
+            onChange={(e) => {
+              const matched = pos.find((p) => p.id === e.target.value);
+              setSiForm({
+                ...siForm,
+                purchase_order_id: e.target.value,
+                amount_usd: matched ? String(matched.total_amount_usd) : siForm.amount_usd,
+              });
+            }}
+          >
+            <option value="">Optional Linked PO...</option>
+            {pos.map((p) => <option key={p.id} value={p.id}>{p.po_number} ({formatUSD(p.total_amount_usd)})</option>)}
+          </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="Supplier Inv #*" value={siForm.supplier_inv_no} onChange={(e) => setSiForm({ ...siForm, supplier_inv_no: e.target.value })} required />
+            <Input type="number" step="0.01" placeholder="Amount ($)*" value={siForm.amount_usd} onChange={(e) => setSiForm({ ...siForm, amount_usd: e.target.value })} required />
+          </div>
+          <Input type="date" placeholder="Due Date" value={siForm.due_date} onChange={(e) => setSiForm({ ...siForm, due_date: e.target.value })} />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setSiOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Record Supplier Invoice")}</Button>
           </div>
         </form>
       </Modal>

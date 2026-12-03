@@ -4,16 +4,26 @@ import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
 
+const geistSans = localFont({
+  src: [{ path: "./fonts/geist-latin.woff2", weight: "100 900" }, { path: "./fonts/geist-latin-ext.woff2", weight: "100 900" }],
+  variable: "--font-geist-sans",
+  display: "swap",
+  fallback: ["ui-sans-serif", "system-ui", "sans-serif"],
+});
+
+const geistMono = localFont({
+  src: [{ path: "./fonts/geist-mono-latin.woff2", weight: "100 900" }],
+  variable: "--font-geist-mono",
+  display: "swap",
+  fallback: ["ui-monospace", "monospace"],
+});
+
 const khmer = localFont({
-  src: [
-    { path: "./fonts/battambang-khmer-400.woff2", weight: "400" },
-    { path: "./fonts/battambang-khmer-700.woff2", weight: "700" },
-  ],
+  src: [{ path: "./fonts/kantumruy-pro-khmer.woff2", weight: "100 700" }],
   variable: "--font-khmer",
   display: "swap",
-  fallback: ["Khmer OS Battambang", "Battambang", "sans-serif"],
+  fallback: ["Kantumruy Pro", "sans-serif"],
   declarations: [
-    { prop: "size-adjust", value: "112%" },
     { prop: "unicode-range", value: "U+1780-17FF, U+19E0-19FF, U+200B-200D, U+25CC" },
   ],
 });
@@ -27,11 +37,15 @@ const themeScript = `try{var t=localStorage.getItem("gms.theme");if(t)document.d
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={khmer.variable} suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} ${khmer.variable} antialiased`}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>
+      <body className="font-sans">
         <AuthProvider>
           <AppShell>{children}</AppShell>
         </AuthProvider>

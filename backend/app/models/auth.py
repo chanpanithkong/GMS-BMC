@@ -199,3 +199,19 @@ class BackgroundJobRun(Base, UUIDMixin):
     status: Mapped[str] = mapped_column(String(20), default="SUCCESS", nullable=False)
     summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class Tenant(Base, UUIDMixin, TimestampMixin):
+    """FR-147 / UI-ADM-05: Multi-tenant garage platform subscription & quota registry."""
+
+    __tablename__ = "tenants"
+
+    tenant_code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    plan_tier: Mapped[str] = mapped_column(String(30), default="ENTERPRISE", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", nullable=False)
+    max_branches: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    max_users: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    contact_email: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    domain: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -13,7 +13,7 @@ from app.core.deps import CurrentUser, get_client_ip, require_permission
 from app.core.exceptions import bad_request, conflict, not_found, unprocessable
 from app.core.security import round_usd, to_khr
 from app.models.crm import Customer
-from app.models.finance import CashClosing, CreditNote, Invoice, InvoiceItem, Payment, Refund
+from app.models.finance import CashClosing, CreditNote, CustomerDeposit, Invoice, InvoiceItem, NotificationLog, Payment, Refund
 from app.models.inventory import InventoryLedger, InventoryStock, SparePart, Warehouse
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
@@ -520,6 +520,43 @@ async def download_invoice_pdf(
     )
 
 
+@router.post("/invoices/{invoice_id}/send")
+async def send_invoice_to_customer(
+    invoice_id: uuid.UUID,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("invoices", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-108: Queue outbound invoice dispatch to customer via Telegram/SMS."""
+    inv = (await db.execute(select(Invoice).options(selectinload(Invoice.customer)).where(Invoice.id == invoice_id))).scalar_one_or_none()
+    if not inv:
+        raise not_found("Invoice")
+    cust = inv.customer
+    ch = "TELEGRAM" if (cust and cust.telegram_chat_id) else "SMS"
+    rcpt = (cust.telegram_chat_id or cust.phone_primary) if cust else "-"
+    log = NotificationLog(
+        event_key="INVOICE_SENT",
+        channel=ch,
+        recipient=rcpt,
+        message_body=f"Invoice {inv.invoice_number} for ${float(inv.grand_total_usd):,.2f} (Balance due: ${float(inv.balance_due_usd):,.2f}).",
+        status="QUEUED",
+    )
+    db.add(log)
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="SEND",
+        entity_type="Invoice",
+        entity_id=str(inv.id),
+        new_values={"channel": ch, "recipient": rcpt},
+    )
+    await db.commit()
+    return ok({"invoice_number": inv.invoice_number, "channel": ch, "delivery_status": "QUEUED"})
+
+
 @router.get("/payments")
 async def list_payments(
     method: Optional[str] = None,
@@ -818,3 +855,155 @@ async def void_payment(
     )
     await db.commit()
     return ok({"id": str(pay.id), "payment_no": pay.payment_no, "is_voided": True, "invoice_status": inv.status if inv else None})
+
+
+class DepositCreateRequest(BaseModel):
+    customer_id: uuid.UUID
+    amount_usd: Decimal = Field(..., gt=0)
+    method: str = Field(default="CASH_USD", pattern="^(CASH_USD|CASH_KHR|KHQR|BANK|CARD)$")
+    currency: str = Field(default="USD", pattern="^(USD|KHR)$")
+    notes: Optional[str] = None
+
+
+class DepositApplyRequest(BaseModel):
+    invoice_id: uuid.UUID
+    amount_usd: Optional[Decimal] = Field(default=None, gt=0)
+
+
+@router.get("/deposits")
+async def list_customer_deposits(
+    customer_id: Optional[uuid.UUID] = None,
+    current_user: CurrentUser = Depends(require_permission("payments", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Appendix F EX-06 / EX-07: List customer advance deposits."""
+    stmt = select(CustomerDeposit).options(selectinload(CustomerDeposit.customer)).order_by(CustomerDeposit.created_at.desc())
+    if customer_id:
+        stmt = stmt.where(CustomerDeposit.customer_id == customer_id)
+    rows = (await db.execute(stmt)).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(d.id),
+                "deposit_no": d.deposit_no,
+                "customer_id": str(d.customer_id),
+                "customer_name": d.customer.name_en if d.customer else "",
+                "amount_usd": float(d.amount_usd),
+                "applied_amount_usd": float(d.applied_amount_usd),
+                "remaining_usd": round(max(0.0, float(d.amount_usd - d.applied_amount_usd)), 2),
+                "method": d.method,
+                "currency": d.currency,
+                "status": d.status,
+                "notes": d.notes,
+                "created_at": d.created_at.isoformat(),
+            }
+            for d in rows
+        ]
+    )
+
+
+@router.post("/deposits", status_code=201)
+async def create_customer_deposit(
+    payload: DepositCreateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("payments", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Appendix F EX-06: Record customer advance deposit before invoicing."""
+    cust = (await db.execute(select(Customer).where(Customer.id == payload.customer_id))).scalar_one_or_none()
+    if not cust:
+        raise not_found("Customer")
+    dep_no = await next_document_number(db, "DEP")
+    dep = CustomerDeposit(
+        deposit_no=dep_no,
+        customer_id=cust.id,
+        amount_usd=round_usd(payload.amount_usd),
+        method=payload.method,
+        currency=payload.currency,
+        notes=payload.notes,
+        created_by=current_user.id,
+    )
+    db.add(dep)
+    await db.flush()
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="CREATE",
+        entity_type="CustomerDeposit",
+        entity_id=str(dep.id),
+        new_values={"deposit_no": dep_no, "amount_usd": str(dep.amount_usd)},
+    )
+    await db.commit()
+    return ok({"id": str(dep.id), "deposit_no": dep_no, "amount_usd": float(dep.amount_usd), "status": dep.status})
+
+
+@router.post("/deposits/{deposit_id}/apply")
+async def apply_deposit_to_invoice(
+    deposit_id: uuid.UUID,
+    payload: DepositApplyRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("payments", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Appendix F EX-07: Apply customer advance balance toward an open invoice."""
+    dep = (await db.execute(select(CustomerDeposit).where(CustomerDeposit.id == deposit_id))).scalar_one_or_none()
+    if not dep:
+        raise not_found("Customer Deposit")
+    available = dep.amount_usd - dep.applied_amount_usd
+    if available <= Decimal("0.00"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Deposit {dep.deposit_no} is already fully applied")
+
+    inv = (await db.execute(select(Invoice).where(Invoice.id == payload.invoice_id))).scalar_one_or_none()
+    if not inv:
+        raise not_found("Invoice")
+    if inv.status in ("CANCELLED", "PAID") or inv.balance_due_usd <= Decimal("0.00"):
+        raise bad_request("ERR_INVALID_STATE_TRANSITION", f"Cannot apply deposit to invoice in status {inv.status}")
+
+    apply_amt = min(available, inv.balance_due_usd, payload.amount_usd or available)
+    apply_amt = round_usd(apply_amt)
+    pay_no = await next_document_number(db, "PAY")
+    db.add(
+        Payment(
+            payment_no=pay_no,
+            invoice_id=inv.id,
+            customer_id=inv.customer_id,
+            cashier_id=current_user.id,
+            method="ADVANCE_DEPOSIT",
+            currency="USD",
+            amount_native=apply_amt,
+            exchange_rate_khr=inv.exchange_rate_khr,
+            amount_usd_equiv=apply_amt,
+            notes=f"Applied from deposit {dep.deposit_no}",
+            created_by=current_user.id,
+        )
+    )
+    dep.applied_amount_usd = round_usd(dep.applied_amount_usd + apply_amt)
+    dep.applied_invoice_id = inv.id
+    dep.status = "APPLIED" if (dep.amount_usd - dep.applied_amount_usd) <= Decimal("0.01") else "PARTIAL"
+
+    inv.paid_amount_usd = round_usd(inv.paid_amount_usd + apply_amt)
+    rem = round_usd(inv.grand_total_usd - inv.paid_amount_usd)
+    if rem <= Decimal("0.01"):
+        inv.balance_due_usd = Decimal("0.0000")
+        inv.status = "PAID"
+    else:
+        inv.balance_due_usd = rem
+        inv.status = "PARTIAL"
+    inv.version += 1
+
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="APPLY_DEPOSIT",
+        entity_type="CustomerDeposit",
+        entity_id=str(dep.id),
+        new_values={"deposit_no": dep.deposit_no, "invoice_number": inv.invoice_number, "applied_usd": str(apply_amt)},
+    )
+    await db.commit()
+    return ok({"deposit_no": dep.deposit_no, "applied_usd": float(apply_amt), "deposit_status": dep.status, "invoice_status": inv.status})

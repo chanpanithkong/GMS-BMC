@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Plus, FileDown, CheckCircle2 } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Plus, FileDown, CheckCircle2, RotateCcw } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
@@ -89,10 +89,23 @@ export default function InspectionsPage() {
     setChecklist(Object.fromEntries(secs.map((s) => [s.toLowerCase().replace(/\s+/g, "_"), "PASS"])));
   };
 
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
+  const [hasSignature, setHasSignature] = useState(false);
+
+  const clearSignature = () => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+    setHasSignature(false);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
+      const signatureUrl = hasSignature && canvasRef.current ? canvasRef.current.toDataURL("image/png") : undefined;
       await apiFetch("/inspections", {
         method: "POST",
         body: JSON.stringify({
@@ -102,9 +115,11 @@ export default function InspectionsPage() {
           checklist_results: checklist,
           damage_notes: form.damage_notes,
           photos: form.photo_url.trim() ? [{ url: form.photo_url.trim(), label: "Walk-around" }] : [],
-          customer_approved: form.customer_approved,
+          customer_approved: form.customer_approved || hasSignature,
+          signature_url: signatureUrl,
         }),
       });
+      clearSignature();
       setCreateOpen(false);
       await load();
     } catch (ex: unknown) {
@@ -305,7 +320,7 @@ export default function InspectionsPage() {
                       const fd = new FormData();
                       fd.append("file", f);
                       fd.append("entity_type", "INSPECTION");
-                      fd.append("entity_id", form.work_order_id || "DRAFT");
+                      fd.append("entity_id", form.vehicle_id || "DRAFT");
                       const uploaded = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
                       setForm((prev) => ({ ...prev, photo_url: uploaded.url }));
                     }}
@@ -313,6 +328,51 @@ export default function InspectionsPage() {
                 </label>
               </div>
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-muted-foreground">{tr("Customer Signature (Touch / Mouse)")}</span>
+              <Button type="button" size="sm" variant="ghost" onClick={clearSignature}>
+                <RotateCcw className="h-3 w-3" /> {tr("Clear Signature")}
+              </Button>
+            </div>
+            <canvas
+              ref={canvasRef}
+              width={520}
+              height={110}
+              className="w-full h-28 rounded-lg border border-border bg-white touch-none cursor-crosshair"
+              onPointerDown={(e) => {
+                const c = canvasRef.current;
+                if (!c) return;
+                const ctx = c.getContext("2d");
+                if (!ctx) return;
+                const rect = c.getBoundingClientRect();
+                const scaleX = c.width / rect.width;
+                const scaleY = c.height / rect.height;
+                drawingRef.current = true;
+                ctx.lineWidth = 2.2;
+                ctx.lineCap = "round";
+                ctx.strokeStyle = "#0f172a";
+                ctx.beginPath();
+                ctx.moveTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+              }}
+              onPointerMove={(e) => {
+                if (!drawingRef.current) return;
+                const c = canvasRef.current;
+                if (!c) return;
+                const ctx = c.getContext("2d");
+                if (!ctx) return;
+                const rect = c.getBoundingClientRect();
+                const scaleX = c.width / rect.width;
+                const scaleY = c.height / rect.height;
+                ctx.lineTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+                ctx.stroke();
+                setHasSignature(true);
+              }}
+              onPointerUp={() => { drawingRef.current = false; }}
+              onPointerLeave={() => { drawingRef.current = false; }}
+            />
           </div>
 
           <label className="flex items-center gap-2 text-sm">

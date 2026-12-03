@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ShieldCheck, FileDown, Search, Plus, Ban, CheckCircle, XCircle, Wrench } from "lucide-react";
+import { ShieldCheck, FileDown, Search, Plus, Ban, CheckCircle, XCircle, Wrench, BellRing } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
@@ -37,6 +37,7 @@ interface ClaimRow {
   issue_description: string;
   status: string;
   claim_work_order_id?: string | null;
+  supplier_claim_ref?: string | null;
   cost_usd: number;
 }
 
@@ -51,6 +52,7 @@ interface VehicleOpt {
 export default function WarrantyPage() {
   const { tr, can } = useAuth();
   const [tab, setTab] = useState<"warranties" | "claims" | "check">("warranties");
+  const [statusFilter, setStatusFilter] = useState<string>("");
   const [warranties, setWarranties] = useState<WarrantyRow[]>([]);
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
@@ -59,6 +61,7 @@ export default function WarrantyPage() {
   const [checkResults, setCheckResults] = useState<WarrantyRow[] | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [claimTarget, setClaimTarget] = useState<WarrantyRow | null>(null);
+  const [infoMsg, setInfoMsg] = useState("");
   const [err, setErr] = useState("");
 
   const [form, setForm] = useState({
@@ -68,21 +71,29 @@ export default function WarrantyPage() {
     warranty_days: "180",
     mileage_limit_km: "10000",
   });
-  const [claimForm, setClaimForm] = useState({ mileage_at_claim: "", issue_description: "", supplier_claim_ref: "" });
+  const [claimForm, setClaimForm] = useState({
+    mileage_at_claim: "",
+    issue_description: "",
+    supplier_claim_ref: "",
+    goodwill_override: false,
+  });
 
   const wPager = usePagination(warranties);
   const cPager = usePagination(claims);
 
   const load = useCallback(async () => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (statusFilter) qs.set("status", statusFilter);
     const [w, c, v] = await Promise.all([
-      apiFetch<WarrantyRow[]>(`/warranties${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+      apiFetch<WarrantyRow[]>(`/warranties${qs.toString() ? `?${qs.toString()}` : ""}`),
       apiFetch<ClaimRow[]>("/warranties/claims"),
       apiFetch<VehicleOpt[]>("/vehicles"),
     ]);
     setWarranties(w);
     setClaims(c);
     setVehicles(v);
-  }, [q]);
+  }, [q, statusFilter]);
 
   useEffect(() => {
     load();
@@ -121,6 +132,12 @@ export default function WarrantyPage() {
     await load();
   };
 
+  const notifyExpiring = async () => {
+    const res = await apiFetch<{ notified_count: number }>("/warranties/notify-expiring?days=30", { method: "POST" });
+    setInfoMsg(`${tr("Notify Expiring (30d)")}: ${res.notified_count}`);
+    setTimeout(() => setInfoMsg(""), 4000);
+  };
+
   const submitClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!claimTarget) return;
@@ -133,6 +150,7 @@ export default function WarrantyPage() {
           mileage_at_claim: Number(claimForm.mileage_at_claim),
           issue_description: claimForm.issue_description,
           supplier_claim_ref: claimForm.supplier_claim_ref || undefined,
+          goodwill_override: claimForm.goodwill_override,
         }),
       });
       setClaimTarget(null);
@@ -156,24 +174,41 @@ export default function WarrantyPage() {
     await load();
   };
 
+  const completeClaim = async (id: string) => {
+    const raw = window.prompt("Internal warranty cost absorbed (USD):", "0");
+    if (raw === null) return;
+    await apiFetch(`/warranties/claims/${id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ cost_usd: Number(raw) || 0 }),
+    });
+    await load();
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
         title={tr("Warranty & Claims")}
         subtitle="Workmanship & parts warranties, coverage lookup, comeback claims & zero-price warranty work orders (M15)"
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href="/warranty/maintenance">
               <Button variant="outline">{tr("Maintenance Reminders")}</Button>
             </Link>
             {can("warranty", "create") && (
-              <Button variant="secondary" onClick={() => setCreateOpen(true)}>
-                <Plus className="h-4 w-4" /> {tr("Register Warranty")}
-              </Button>
+              <>
+                <Button variant="outline" onClick={notifyExpiring}>
+                  <BellRing className="h-4 w-4" /> {tr("Notify Expiring (30d)")}
+                </Button>
+                <Button variant="secondary" onClick={() => setCreateOpen(true)}>
+                  <Plus className="h-4 w-4" /> {tr("Register Warranty")}
+                </Button>
+              </>
             )}
           </div>
         }
       />
+
+      {infoMsg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-700">{infoMsg}</div>}
 
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === "warranties" ? "primary" : "outline"} onClick={() => setTab("warranties")}>
@@ -189,9 +224,18 @@ export default function WarrantyPage() {
 
       {tab === "warranties" && (
         <Card className="p-4">
-          <div className="mb-4 relative max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input className="pl-9" placeholder={tr("Search warranty #, plate, customer...")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[240px] max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="pl-9" placeholder={tr("Search warranty #, plate, customer...")} value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {["", "ACTIVE", "EXPIRED", "VOID"].map((st) => (
+                <Button key={st || "ALL"} size="sm" variant={statusFilter === st ? "primary" : "outline"} onClick={() => setStatusFilter(st)}>
+                  {st ? tr(st) : tr("ALL")}
+                </Button>
+              ))}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -231,7 +275,7 @@ export default function WarrantyPage() {
                           variant="secondary"
                           onClick={() => {
                             setClaimTarget(w);
-                            setClaimForm({ mileage_at_claim: String(w.start_odometer_km + 500), issue_description: "", supplier_claim_ref: "" });
+                            setClaimForm({ mileage_at_claim: String(w.start_odometer_km + 500), issue_description: "", supplier_claim_ref: "", goodwill_override: false });
                             setErr("");
                           }}
                         >
@@ -292,6 +336,11 @@ export default function WarrantyPage() {
                             <XCircle className="h-3.5 w-3.5 text-rose-600" />
                           </Button>
                         </>
+                      )}
+                      {c.status === "APPROVED" && can("warranty", "update") && (
+                        <Button size="sm" variant="secondary" onClick={() => completeClaim(c.id)}>
+                          <CheckCircle className="h-3.5 w-3.5" /> {tr("Complete")}
+                        </Button>
                       )}
                       {c.claim_work_order_id && (
                         <Link href="/work-orders">
@@ -366,14 +415,28 @@ export default function WarrantyPage() {
           <div className="rounded-lg bg-muted/40 p-3 text-xs">
             Max Valid Odometer: <b>{claimTarget?.max_odometer_km.toLocaleString()} km</b> · Valid Until: <b>{claimTarget?.end_date}</b>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Odometer at Claim (km)*</label>
-            <Input type="number" value={claimForm.mileage_at_claim} onChange={(e) => setClaimForm({ ...claimForm, mileage_at_claim: e.target.value })} required />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Odometer at Claim (km)*</label>
+              <Input type="number" value={claimForm.mileage_at_claim} onChange={(e) => setClaimForm({ ...claimForm, mileage_at_claim: e.target.value })} required />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Supplier Claim Ref</label>
+              <Input value={claimForm.supplier_claim_ref} onChange={(e) => setClaimForm({ ...claimForm, supplier_claim_ref: e.target.value })} placeholder="OEM-RMA-001" />
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Comeback Issue Description*</label>
             <Input value={claimForm.issue_description} onChange={(e) => setClaimForm({ ...claimForm, issue_description: e.target.value })} required />
           </div>
+          <label className="flex items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={claimForm.goodwill_override}
+              onChange={(e) => setClaimForm({ ...claimForm, goodwill_override: e.target.checked })}
+            />
+            {tr("Goodwill Override")} (Owner / Manager approval beyond km or expiry cap)
+          </label>
           {err && <p className="text-xs text-rose-600">{err}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setClaimTarget(null)}>Cancel</Button>

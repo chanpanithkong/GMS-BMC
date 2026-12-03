@@ -1,12 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BellRing, CalendarPlus, ArrowLeft } from "lucide-react";
+import { BellRing, CalendarPlus, ArrowLeft, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, PageHeader, PaginationBar, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
 
 interface MaintenanceRow {
   id: string;
@@ -22,15 +22,39 @@ interface MaintenanceRow {
   last_notified_at?: string | null;
 }
 
+interface VehicleOpt {
+  id: string;
+  license_plate: string;
+  make: string;
+  model: string;
+  current_odometer_km: number;
+}
+
 export default function MaintenanceRemindersPage() {
-  const { tr } = useAuth();
+  const { tr, can } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<MaintenanceRow[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
   const [dueOnly, setDueOnly] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const defaultDue = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const [addForm, setAddForm] = useState({
+    vehicle_id: "",
+    service_name: "Engine Oil & Filter Change",
+    interval_km: "5000",
+    interval_months: "6",
+    due_date: defaultDue,
+    due_mileage_km: "50000",
+  });
   const pager = usePagination(rows);
 
   const load = useCallback(async () => {
-    setRows(await apiFetch<MaintenanceRow[]>(`/maintenance-schedules?due_only=${dueOnly}`));
+    const [scheds, vehs] = await Promise.all([
+      apiFetch<MaintenanceRow[]>(`/maintenance-schedules?due_only=${dueOnly}`),
+      apiFetch<VehicleOpt[]>("/vehicles"),
+    ]);
+    setRows(scheds);
+    setVehicles(vehs);
   }, [dueOnly]);
 
   useEffect(() => {
@@ -51,19 +75,41 @@ export default function MaintenanceRemindersPage() {
     router.push("/appointments");
   };
 
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch("/maintenance-schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        vehicle_id: addForm.vehicle_id,
+        service_name: addForm.service_name,
+        interval_km: Number(addForm.interval_km),
+        interval_months: Number(addForm.interval_months),
+        due_date: addForm.due_date,
+        due_mileage_km: Number(addForm.due_mileage_km),
+      }),
+    });
+    setAddOpen(false);
+    await load();
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
         title={tr("Maintenance Reminders")}
         subtitle="Automated interval tracking, customer reminders & 1-click appointment re-booking (BR-WAR-03)"
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link href="/warranty">
               <Button variant="outline"><ArrowLeft className="h-4 w-4" /> {tr("Warranty & Claims")}</Button>
             </Link>
             <Button size="sm" variant={dueOnly ? "primary" : "outline"} onClick={() => setDueOnly((v) => !v)}>
               {dueOnly ? tr("Showing Due Only") : tr("Show Due Only")}
             </Button>
+            {can("warranty", "create") && (
+              <Button variant="secondary" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" /> {tr("Add Schedule")}
+              </Button>
+            )}
           </div>
         }
       />
@@ -114,6 +160,51 @@ export default function MaintenanceRemindersPage() {
         </div>
         <PaginationBar page={pager.page} totalPages={pager.totalPages} totalItems={pager.totalItems} pageSize={pager.pageSize} onPageChange={pager.setPage} onPageSizeChange={pager.setPageSize} />
       </Card>
+
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title={tr("Add Schedule")}>
+        <form onSubmit={handleAdd} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Vehicle")}*</label>
+            <Select
+              value={addForm.vehicle_id}
+              onChange={(e) => {
+                const v = vehicles.find((x) => x.id === e.target.value);
+                setAddForm({
+                  ...addForm,
+                  vehicle_id: e.target.value,
+                  due_mileage_km: v ? String(v.current_odometer_km + Number(addForm.interval_km || 5000)) : addForm.due_mileage_km,
+                });
+              }}
+              required
+            >
+              <option value="">Select Vehicle...</option>
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.license_plate} — {v.make} {v.model} ({v.current_odometer_km.toLocaleString()} km)
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Service Due")}*</label>
+            <Input value={addForm.service_name} onChange={(e) => setAddForm({ ...addForm, service_name: e.target.value })} required />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Due Date*</label>
+              <Input type="date" value={addForm.due_date} onChange={(e) => setAddForm({ ...addForm, due_date: e.target.value })} required />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Due Mileage (km)*</label>
+              <Input type="number" value={addForm.due_mileage_km} onChange={(e) => setAddForm({ ...addForm, due_mileage_km: e.target.value })} required />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Add Schedule")}</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -208,6 +208,48 @@ async def void_warranty(
     return ok({"id": str(w.id), "warranty_no": w.warranty_no, "status": "VOID"})
 
 
+@router.post("/warranties/notify-expiring")
+async def notify_expiring_warranties(
+    current_user: CurrentUser = Depends(require_permission("warranty", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-122: Dispatch customer and staff alerts for active warranties expiring within 30 days."""
+    today = date.today()
+    soon = today + timedelta(days=30)
+    rows = (
+        await db.execute(
+            select(Warranty)
+            .options(selectinload(Warranty.vehicle), selectinload(Warranty.customer))
+            .where(Warranty.status == "ACTIVE", Warranty.end_date >= today, Warranty.end_date <= soon)
+        )
+    ).scalars().all()
+    for w in rows:
+        plate = w.vehicle.license_plate if w.vehicle else ""
+        cname = w.customer.name_en if w.customer else "Customer"
+        rcpt = (w.customer.telegram_chat_id or w.customer.phone_primary) if w.customer else "-"
+        msg = f"Warranty {w.warranty_no} for {plate} expires on {w.end_date.isoformat()}."
+        db.add(
+            NotificationLog(
+                event_key="WARRANTY_EXPIRING",
+                channel="TELEGRAM" if (w.customer and w.customer.telegram_chat_id) else "SMS",
+                recipient=rcpt,
+                message_body=msg,
+                status="QUEUED",
+            )
+        )
+        db.add(
+            Notification(
+                user_id=current_user.id,
+                severity="WARNING",
+                title=f"Warranty Expiring: {w.warranty_no}",
+                message=f"{cname} ({plate}) expires {w.end_date.isoformat()}",
+                href="/warranty",
+            )
+        )
+    await db.commit()
+    return ok({"notified_count": len(rows)})
+
+
 @router.get("/warranties/{warranty_id}/pdf")
 async def download_warranty_certificate(
     warranty_id: uuid.UUID,
@@ -470,6 +512,33 @@ async def list_maintenance_schedules(
             }
         )
     return ok(data)
+
+
+@router.post("/maintenance-schedules", status_code=201)
+async def create_maintenance_schedule(
+    payload: MaintenanceCreateRequest,
+    current_user: CurrentUser = Depends(require_permission("warranty", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-124: Create a manual preventive maintenance schedule for a vehicle."""
+    veh = (await db.execute(select(Vehicle).where(Vehicle.id == payload.vehicle_id))).scalar_one_or_none()
+    if not veh:
+        raise not_found("Vehicle")
+    m = MaintenanceSchedule(
+        vehicle_id=veh.id,
+        customer_id=veh.customer_id,
+        service_name=payload.service_name,
+        interval_km=payload.interval_km,
+        interval_months=payload.interval_months,
+        due_date=payload.due_date,
+        due_mileage_km=payload.due_mileage_km,
+        notes=payload.notes,
+        status="UPCOMING",
+        created_by=current_user.id,
+    )
+    db.add(m)
+    await db.commit()
+    return ok({"id": str(m.id), "service_name": m.service_name, "due_date": m.due_date.isoformat(), "status": m.status})
 
 
 @router.post("/maintenance-schedules/{schedule_id}/notify")

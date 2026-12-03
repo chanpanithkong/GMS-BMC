@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { FileDown, CreditCard, Ban, Plus, ShoppingBag, Trash2 } from "lucide-react";
+import { FileDown, CreditCard, Ban, Plus, ShoppingBag, Trash2, Send, Search, FileMinus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
@@ -45,7 +45,12 @@ export default function InvoicesPage() {
   const [customers, setCustomers] = useState<CustomerOpt[]>([]);
   const [parts, setParts] = useState<PartOpt[]>([]);
   const pager = usePagination(rows);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
   const [payTarget, setPayTarget] = useState<InvoiceRow | null>(null);
+  const [creditTarget, setCreditTarget] = useState<InvoiceRow | null>(null);
+  const [creditForm, setCreditForm] = useState({ amount_usd: "", reason: "Billing adjustment" });
   const [payForm, setPayForm] = useState({ method: "CASH_USD", currency: "USD", amount_native: "", tendered_amount: "" });
   const [counterOpen, setCounterOpen] = useState(false);
   const [counterCust, setCounterCust] = useState("");
@@ -56,15 +61,18 @@ export default function InvoicesPage() {
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (statusFilter) params.set("status", statusFilter);
+    if (q) params.set("q", q);
     const [invs, custs, pts] = await Promise.all([
-      apiFetch<InvoiceRow[]>("/invoices"),
+      apiFetch<InvoiceRow[]>(`/invoices?${params.toString()}`),
       apiFetch<CustomerOpt[]>("/customers"),
       apiFetch<PartOpt[]>("/spare-parts"),
     ]);
     setRows(invs);
     setCustomers(custs);
     setParts(pts);
-  }, []);
+  }, [statusFilter, q]);
 
   useEffect(() => {
     load();
@@ -101,6 +109,28 @@ export default function InvoicesPage() {
     } catch (ex: unknown) {
       setErr(ex instanceof Error ? ex.message : "Payment failed");
     }
+  };
+
+  const handleCreditNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!creditTarget) return;
+    setErr("");
+    try {
+      await apiFetch(`/invoices/${creditTarget.id}/credit-notes`, {
+        method: "POST",
+        body: JSON.stringify({ amount_usd: Number(creditForm.amount_usd), reason: creditForm.reason }),
+      });
+      setCreditTarget(null);
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Credit note failed");
+    }
+  };
+
+  const handleSendInvoice = async (inv: InvoiceRow) => {
+    const res = await apiFetch<{ channel: string }>(`/invoices/${inv.id}/send`, { method: "POST" });
+    setInfoMsg(`${inv.invoice_number} queued via ${res.channel}`);
+    setTimeout(() => setInfoMsg(""), 3000);
   };
 
   const addCounterItem = () => {
@@ -173,7 +203,21 @@ export default function InvoicesPage() {
         }
       />
 
-      <Card className="p-4 overflow-x-auto">
+      {infoMsg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-700">{infoMsg}</div>}
+
+      <Card className="p-4 overflow-x-auto space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder={tr("Search invoice # or customer...")} value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <Select className="w-48" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">{tr("All Statuses")}</option>
+            {["UNPAID", "PARTIAL", "OVERDUE", "PAID", "CANCELLED"].map((st) => (
+              <option key={st} value={st}>{tr(st)}</option>
+            ))}
+          </Select>
+        </div>
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
@@ -201,15 +245,29 @@ export default function InvoicesPage() {
                   <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A4`, `${inv.invoice_number}-A4.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> A4
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A5`, `${inv.invoice_number}-A5.pdf`)}>
-                    A5
-                  </Button>
                   <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=80MM`, `${inv.invoice_number}-80mm.pdf`)}>
                     80mm
+                  </Button>
+                  <Button size="sm" variant="outline" title={tr("Send Invoice")} onClick={() => handleSendInvoice(inv)}>
+                    <Send className="h-3.5 w-3.5" />
                   </Button>
                   {["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && can("payments", "create") && (
                     <Button size="sm" variant="secondary" onClick={() => openPayModal(inv)}>
                       <CreditCard className="h-3.5 w-3.5" /> {tr("Pay")}
+                    </Button>
+                  )}
+                  {["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && can("invoices", "approve") && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title={tr("Credit Note")}
+                      onClick={() => {
+                        setCreditTarget(inv);
+                        setCreditForm({ amount_usd: String(inv.balance_due_usd), reason: "Price / goodwill adjustment" });
+                        setErr("");
+                      }}
+                    >
+                      <FileMinus className="h-3.5 w-3.5" />
                     </Button>
                   )}
                   {inv.status !== "CANCELLED" && can("invoices", "cancel") && (
@@ -231,6 +289,18 @@ export default function InvoicesPage() {
           onPageSizeChange={pager.setPageSize}
         />
       </Card>
+
+      <Modal open={Boolean(creditTarget)} onClose={() => setCreditTarget(null)} title={`${tr("Credit Note")} — ${creditTarget?.invoice_number}`}>
+        <form onSubmit={handleCreditNote} className="space-y-3">
+          <Input type="number" step="0.01" placeholder="Credit Amount (USD)*" value={creditForm.amount_usd} onChange={(e) => setCreditForm({ ...creditForm, amount_usd: e.target.value })} required />
+          <Input placeholder="Reason (min 5 chars)*" value={creditForm.reason} onChange={(e) => setCreditForm({ ...creditForm, reason: e.target.value })} required />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreditTarget(null)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Issue Credit Note")}</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={Boolean(payTarget)} onClose={() => setPayTarget(null)} title={`Collect Payment — ${payTarget?.invoice_number}`}>
         {payTarget && (
