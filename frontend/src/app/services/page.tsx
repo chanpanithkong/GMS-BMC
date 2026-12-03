@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Pencil, Power } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface ServiceRow {
   id: string;
@@ -150,14 +150,14 @@ export default function ServicesPage() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-              <th className="py-3 px-2">{tr("Code")}</th>
-              <th className="py-3 px-2">{tr("Service Name (EN / KM)")}</th>
-              <th className="py-3 px-2">{tr("Category")}</th>
-              <th className="py-3 px-2">{tr("Est. Hours")}</th>
-              <th className="py-3 px-2">{tr("Flat Rate ($)")}</th>
-              <th className="py-3 px-2">{tr("BOM Parts")}</th>
-              <th className="py-3 px-2">{tr("Status")}</th>
-              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+              <Th sortKey="service_code" pager={pager}>{tr("Code")}</Th>
+              <Th sortKey="name_en" pager={pager}>{tr("Service Name (EN / KM)")}</Th>
+              <Th sortKey="category" pager={pager}>{tr("Category")}</Th>
+              <Th sortKey="estimated_hours" pager={pager}>{tr("Est. Hours")}</Th>
+              <Th sortKey="standard_price_usd" pager={pager}>{tr("Flat Rate ($)")}</Th>
+              <Th sortKey="default_parts_bom.length" pager={pager}>{tr("BOM Parts")}</Th>
+              <Th sortKey="is_active" pager={pager}>{tr("Status")}</Th>
+              <Th align="right">{tr("Actions")}</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -176,10 +176,10 @@ export default function ServicesPage() {
                 <td className="py-3 px-2 text-right space-x-1">
                   {can("services", "update") && (
                     <>
-                      <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Edit Service")} onClick={() => openEdit(s)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => toggleActive(s)} title={s.is_active ? tr("Disable") : tr("Enable")}>
+                      <Button size="sm" variant="ghost" onClick={() => toggleActive(s)} tooltip={s.is_active ? tr("Disable Service") : tr("Enable Service")}>
                         <Power className="h-3.5 w-3.5" />
                       </Button>
                     </>

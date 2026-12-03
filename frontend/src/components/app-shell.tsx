@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { cn, Modal } from "@/components/ui";
+import { cn, Modal, Tooltip } from "@/components/ui";
 
 const CONTROL = "h-10 rounded-full border border-border bg-card shadow-[0_1px_2px_0_rgb(0_0_0/0.04)]";
 
@@ -126,19 +126,20 @@ function DisplaySettings({ tr }: { tr: (s: string) => string }) {
             ["light", "Light", Sun],
             ["dark", "Dark", Moon],
           ] as const).map(([v, l, I]) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={theme === v}
-              className={opt(theme === v)}
-              onClick={() => {
-                setAppearance("theme", v);
-                setTheme(v);
-              }}
-            >
-              <I className="size-3.5" />
-              {tr(l)}
-            </button>
+            <Tooltip key={v} content={tr(`Use ${l} theme`)} side="top">
+              <button
+                type="button"
+                aria-pressed={theme === v}
+                className={opt(theme === v)}
+                onClick={() => {
+                  setAppearance("theme", v);
+                  setTheme(v);
+                }}
+              >
+                <I className="size-3.5" />
+                {tr(l)}
+              </button>
+            </Tooltip>
           ))}
         </div>
       </div>
@@ -146,20 +147,21 @@ function DisplaySettings({ tr }: { tr: (s: string) => string }) {
         <span className="text-[13px] text-muted-foreground">{tr("Accent")}</span>
         <div className="flex gap-1.5">
           {Object.entries(ACCENTS).map(([v, c]) => (
-            <button
-              key={v}
-              type="button"
-              aria-label={`${v} accent`}
-              onClick={() => {
-                setAppearance("accent", v);
-                setAccent(v);
-              }}
-              className={cn(
-                "size-4 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-shadow",
-                accent === v && "ring-2 ring-foreground/60"
-              )}
-              style={{ background: c }}
-            />
+            <Tooltip key={v} content={tr(`${v.charAt(0).toUpperCase() + v.slice(1)} accent`)} side="top">
+              <button
+                type="button"
+                aria-label={`${v} accent`}
+                onClick={() => {
+                  setAppearance("accent", v);
+                  setAccent(v);
+                }}
+                className={cn(
+                  "size-4 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-shadow",
+                  accent === v && "ring-2 ring-foreground/60"
+                )}
+                style={{ background: c }}
+              />
+            </Tooltip>
           ))}
         </div>
       </div>
@@ -167,32 +169,35 @@ function DisplaySettings({ tr }: { tr: (s: string) => string }) {
         <span className="text-[13px] text-muted-foreground">{tr("Text size")}</span>
         <div className={seg}>
           {TEXT_SIZES.map((t2) => (
-            <button
-              key={t2.id}
-              type="button"
-              aria-pressed={size === t2.id}
-              title={tr(t2.label)}
-              className={opt(size === t2.id)}
-              onClick={() => setAppearance("text", t2.id)}
-            >
-              <span style={{ fontSize: { sm: 11, md: 12.5, lg: 14, xl: 15.5 }[t2.id] }}>A</span>
-            </button>
+            <Tooltip key={t2.id} content={tr(t2.label)} side="top">
+              <button
+                type="button"
+                aria-pressed={size === t2.id}
+                aria-label={tr(t2.label)}
+                className={opt(size === t2.id)}
+                onClick={() => setAppearance("text", t2.id)}
+              >
+                <span style={{ fontSize: { sm: 11, md: 12.5, lg: 14, xl: 15.5 }[t2.id] }}>A</span>
+              </button>
+            </Tooltip>
           ))}
         </div>
       </div>
       {fsSupported && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-[13px] text-muted-foreground">{tr("Full screen")}</span>
-          <button
-            type="button"
-            className={cn(opt(full), "border border-border")}
-            onClick={() =>
-              void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined)
-            }
-          >
-            {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-            {full ? tr("Exit") : tr("Enter")}
-          </button>
+          <Tooltip content={full ? tr("Exit fullscreen") : tr("Enter fullscreen")} side="top">
+            <button
+              type="button"
+              className={cn(opt(full), "border border-border")}
+              onClick={() =>
+                void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined)
+              }
+            >
+              {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {full ? tr("Exit") : tr("Enter")}
+            </button>
+          </Tooltip>
         </div>
       )}
     </div>
@@ -331,27 +336,32 @@ function NotificationsDropdown({
 
   return (
     <div className="relative">
-      <button
-        type="button"
-        onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) loadAlerts();
-        }}
-        aria-label={tr("Notifications")}
-        className={cn(
-          CONTROL,
-          "relative grid size-10 shrink-0 cursor-pointer place-items-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-          open && "bg-accent text-foreground"
-        )}
+      <Tooltip
+        content={unreadCount > 0 ? `${unreadCount} ${tr("unread notifications")}` : tr("Notifications")}
+        side="bottom"
       >
-        <Bell className="size-[18px]" />
-        {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[10px] leading-none font-bold text-white ring-2 ring-background">
-            {unreadCount > 99 ? "99+" : unreadCount}
-          </span>
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !open;
+            setOpen(next);
+            if (next) loadAlerts();
+          }}
+          aria-label={tr("Notifications")}
+          className={cn(
+            CONTROL,
+            "relative grid size-10 shrink-0 cursor-pointer place-items-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+            open && "bg-accent text-foreground"
+          )}
+        >
+          <Bell className="size-[18px]" />
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[10px] leading-none font-bold text-white ring-2 ring-background">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </button>
+      </Tooltip>
 
       {open && (
         <div
@@ -547,7 +557,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     .filter((g) => g.items.length > 0);
 
   const allAllowedItems = visibleGroups.flatMap((g) => g.items.map((it) => ({ ...it, section: g.label })));
-  const current = allAllowedItems.find((i) => (i.href === "/" ? pathname === "/" : pathname.startsWith(i.href)));
+  const current = [...allAllowedItems]
+    .sort((a, b) => b.href.length - a.href.length)
+    .find((i) => (i.href === "/" ? pathname === "/" : pathname === i.href || pathname.startsWith(i.href + "/")));
   const filteredCmdItems = allAllowedItems.filter((i) => i.label.toLowerCase().includes(cmdQuery.toLowerCase()));
   const initials = user.full_name_en
     .split(/\s+/)
@@ -617,18 +629,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       const Icon = item.icon;
                       return (
                         <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            title={item.label}
-                            className={cn(
-                              "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-[0.9rem] transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground khmer-safe",
-                              active && "bg-card font-medium text-foreground shadow-[0_1px_2px_0_rgb(0_0_0/0.06)] ring-1 ring-sidebar-border hover:bg-card",
-                              collapsed && "justify-center px-0"
-                            )}
-                          >
-                            <Icon className={cn("size-[18px] shrink-0 text-muted-foreground group-hover:text-sidebar-accent-foreground", active && "text-primary")} />
-                            {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
-                          </Link>
+                          <Tooltip content={collapsed ? item.label : undefined} side="right">
+                            <Link
+                              href={item.href}
+                              aria-label={item.label}
+                              className={cn(
+                                "group relative flex h-10 items-center gap-3 rounded-lg px-3 text-[0.9rem] transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground khmer-safe",
+                                active && "bg-card font-medium text-foreground shadow-[0_1px_2px_0_rgb(0_0_0/0.06)] ring-1 ring-sidebar-border hover:bg-card",
+                                collapsed && "justify-center px-0"
+                              )}
+                            >
+                              <Icon className={cn("size-[18px] shrink-0 text-muted-foreground group-hover:text-sidebar-accent-foreground", active && "text-primary")} />
+                              {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                            </Link>
+                          </Tooltip>
                         </li>
                       );
                     })}
@@ -665,14 +679,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex min-h-[calc(100vh-1rem)] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-[0_1px_3px_0_rgb(0_0_0/0.05)]">
           {/* Header with Pill Controls */}
           <header className="no-print sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur lg:px-4">
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label="Toggle sidebar"
-            >
-              <PanelLeft className="size-4" />
-            </button>
+            <Tooltip content={collapsed ? tr("Expand sidebar") : tr("Collapse sidebar")} side="bottom">
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label="Toggle sidebar"
+              >
+                <PanelLeft className="size-4" />
+              </button>
+            </Tooltip>
             <div className="mx-1 h-4 w-px bg-border" />
 
             <nav className="hidden max-w-60 min-w-0 shrink items-center gap-1.5 text-sm xl:flex">
@@ -684,31 +700,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </nav>
 
             <div className="hidden min-w-0 flex-1 justify-center px-2 lg:flex">
-              <button
-                type="button"
-                onClick={() => setCmdOpen(true)}
-                className={cn(CONTROL, "flex w-full max-w-md cursor-pointer items-center gap-2.5 px-3.5 text-sm text-muted-foreground transition-colors hover:bg-accent/40")}
-              >
-                <Search className="size-4 shrink-0" />
-                <span className="flex-1 truncate text-left text-xs">{t.searchPlaceholder}</span>
-                <kbd className="hidden rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground xl:block">
-                  Ctrl K
-                </kbd>
-              </button>
+              <Tooltip content={tr("Global Search & Navigation (Ctrl+K)")} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(true)}
+                  className={cn(CONTROL, "flex w-full max-w-md cursor-pointer items-center gap-2.5 px-3.5 text-sm text-muted-foreground transition-colors hover:bg-accent/40")}
+                >
+                  <Search className="size-4 shrink-0" />
+                  <span className="flex-1 truncate text-left text-xs">{t.searchPlaceholder}</span>
+                  <kbd className="hidden rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground xl:block">
+                    Ctrl K
+                  </kbd>
+                </button>
+              </Tooltip>
             </div>
             <div className="flex-1 lg:hidden" />
 
             <div className="flex shrink-0 items-center gap-2">
               {/* Quick Create Pill */}
               <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setQuickOpen(!quickOpen)}
-                  className={cn(CONTROL, "flex cursor-pointer items-center gap-1.5 bg-primary px-3.5 text-xs font-semibold text-primary-foreground border-primary/20 hover:bg-primary/90")}
-                >
-                  <Plus className="size-3.5" />
-                  <span className="hidden sm:inline khmer-safe">{t.quickCreate}</span>
-                </button>
+                <Tooltip content={tr("Quick Create Work Order, Appointment, or Customer")} side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setQuickOpen(!quickOpen)}
+                    className={cn(CONTROL, "flex cursor-pointer items-center gap-1.5 border-primary bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90")}
+                  >
+                    <Plus className="size-3.5" />
+                    <span className="hidden sm:inline khmer-safe">{t.quickCreate}</span>
+                  </button>
+                </Tooltip>
                 {quickOpen && (
                   <div
                     onMouseLeave={() => setQuickOpen(false)}
@@ -729,47 +749,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* Branch Switcher Pill (FR-136) */}
               {branches.length > 0 && (
-                <select
-                  aria-label="Active Branch"
-                  value={activeBranchId}
-                  onChange={(e) => setActiveBranchId(e.target.value)}
-                  className={cn(CONTROL, "hidden max-w-44 cursor-pointer px-3 text-xs font-medium lg:inline-flex")}
-                >
-                  <option value="">{tr("All Branches")}</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code} · {lang === "km" && b.name_km ? b.name_km : b.name_en}
-                    </option>
-                  ))}
-                </select>
+                <Tooltip content={tr("Switch Active Branch Filter")} side="bottom">
+                  <div className="relative hidden lg:inline-flex">
+                    <select
+                      aria-label="Active Branch"
+                      value={activeBranchId}
+                      onChange={(e) => setActiveBranchId(e.target.value)}
+                      className={cn(CONTROL, "max-w-44 cursor-pointer appearance-none pl-3.5 pr-8 text-xs font-medium text-foreground")}
+                    >
+                      <option value="">{tr("All Branches")}</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} · {lang === "km" && b.name_km ? b.name_km : b.name_en}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  </div>
+                </Tooltip>
               )}
 
               {/* Active FX Rate Pill */}
-              <span
-                className={cn(CONTROL, "hidden items-center gap-2 pr-3.5 pl-3 whitespace-nowrap xl:flex border-success/25 bg-success-soft text-success")}
-                title="Active USD to KHR Exchange Rate"
-              >
-                <Coins className="size-3.5" />
-                <span className="text-xs font-semibold tabular-nums">$1 = ៛{Math.round(exchangeRate).toLocaleString("en-US")}</span>
-              </span>
+              <Tooltip content={tr("Active USD to KHR Exchange Rate")} side="bottom">
+                <span className={cn(CONTROL, "hidden items-center gap-2 pr-3.5 pl-3 whitespace-nowrap xl:flex border-success/25 bg-success-soft text-success")}>
+                  <Coins className="size-3.5" />
+                  <span className="text-xs font-semibold tabular-nums">$1 = ៛{Math.round(exchangeRate).toLocaleString("en-US")}</span>
+                </span>
+              </Tooltip>
 
               {/* Language Switch Pill */}
               <div role="group" aria-label="Interface language" className={cn(CONTROL, "hidden items-center gap-0.5 p-1 sm:flex")}>
                 {(["en", "km"] as const).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    aria-pressed={lang === l}
-                    onClick={() => setLang(l)}
-                    className={cn(
-                      "h-8 cursor-pointer rounded-full px-3 text-xs font-semibold transition-colors",
-                      lang === l
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                    )}
-                  >
-                    {l === "en" ? "EN" : <span lang="km" className="text-[13px] leading-none">ខ្មែរ</span>}
-                  </button>
+                  <Tooltip key={l} content={l === "en" ? "Switch to English" : "ប្ដូរទៅភាសាខ្មែរ"} side="bottom">
+                    <button
+                      type="button"
+                      aria-pressed={lang === l}
+                      onClick={() => setLang(l)}
+                      className={cn(
+                        "h-8 cursor-pointer rounded-full px-3 text-xs font-semibold transition-colors",
+                        lang === l
+                          ? "bg-primary text-primary-foreground shadow-sm"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      )}
+                    >
+                      {l === "en" ? "EN" : <span lang="km" className="text-[13px] leading-none">ខ្មែរ</span>}
+                    </button>
+                  </Tooltip>
                 ))}
               </div>
 
@@ -778,11 +803,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* User Menu + Display Preferences */}
               <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setUserMenuOpen(!userMenuOpen)}
-                  className={cn(CONTROL, "flex shrink-0 cursor-pointer items-center gap-2.5 pl-1 pr-1 transition-colors xl:pr-3 hover:bg-accent/60")}
-                >
+                <Tooltip content={tr("Account, Theme & Display Preferences")} side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setUserMenuOpen(!userMenuOpen)}
+                    className={cn(CONTROL, "flex shrink-0 cursor-pointer items-center gap-2.5 pl-1 pr-1 transition-colors xl:pr-3 hover:bg-accent/60")}
+                  >
                   <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-primary/70 text-xs font-semibold text-primary-foreground">
                     {initials}
                     <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-success ring-2 ring-card" />
@@ -795,6 +821,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </span>
                   <ChevronDown className="hidden size-4 text-muted-foreground xl:block" />
                 </button>
+                </Tooltip>
 
                 {userMenuOpen && (
                   <div

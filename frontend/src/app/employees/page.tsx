@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { LogIn, LogOut, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Th, usePagination } from "@/components/ui";
 
 interface EmployeeRow {
   id: string;
@@ -90,11 +90,11 @@ export default function EmployeesPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground">
-                <th className="py-3 px-2">Employee</th>
-                <th className="py-3 px-2">Work Date</th>
-                <th className="py-3 px-2">Check-In</th>
-                <th className="py-3 px-2">Check-Out</th>
-                <th className="py-3 px-2">Status</th>
+                <Th sortKey="employee_name" pager={attPager}>Employee</Th>
+                <Th sortKey="work_date" pager={attPager}>Work Date</Th>
+                <Th sortKey="check_in_at" pager={attPager}>Check-In</Th>
+                <Th sortKey="check_out_at" pager={attPager}>Check-Out</Th>
+                <Th sortKey="status" pager={attPager}>Status</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -113,14 +113,14 @@ export default function EmployeesPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Emp ID")}</th>
-                <th className="py-3 px-2">{tr("Name")}</th>
-                <th className="py-3 px-2">{tr("Role / Skills")}</th>
-                <th className="py-3 px-2">{tr("Hourly Cost")}</th>
-                <th className="py-3 px-2">{tr("Jobs")}</th>
-                <th className="py-3 px-2">{tr("Billed vs Actual")}</th>
-                <th className="py-3 px-2">{tr("Efficiency")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="employee_code" pager={empPager}>{tr("Emp ID")}</Th>
+                <Th sortKey="full_name_en" pager={empPager}>{tr("Name")}</Th>
+                <Th sortKey="role_name_en" pager={empPager}>{tr("Role / Skills")}</Th>
+                <Th sortKey="hourly_cost_usd" pager={empPager}>{tr("Hourly Cost")}</Th>
+                <Th sortKey="assigned_jobs" pager={empPager}>{tr("Jobs")}</Th>
+                <Th sortKey="billed_hours" pager={empPager}>{tr("Billed vs Actual")}</Th>
+                <Th sortKey="efficiency_pct" pager={empPager}>{tr("Efficiency")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -146,6 +146,7 @@ export default function EmployeesPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        tooltip={tr("Edit HR Profile & Skills")}
                         onClick={() => {
                           setEditEmp(e);
                           setEmpForm({

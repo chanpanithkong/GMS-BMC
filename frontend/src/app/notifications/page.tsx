@@ -5,7 +5,7 @@ import { CheckCheck, ExternalLink, Send } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, PageHeader, PaginationBar, Th, usePagination } from "@/components/ui";
 
 interface NotificationRow {
   id: string;
@@ -32,6 +32,7 @@ export default function NotificationsPage() {
   const [tab, setTab] = useState<"inbox" | "deliveries">("inbox");
   const [items, setItems] = useState<NotificationRow[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryRow[]>([]);
+  const [dispatchMsg, setDispatchMsg] = useState("");
   const inboxPager = usePagination(items);
   const delPager = usePagination(deliveries);
 
@@ -79,17 +80,21 @@ export default function NotificationsPage() {
         </Button>
       </div>
 
+      {dispatchMsg && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-medium text-blue-800">{dispatchMsg}</div>
+      )}
+
       {tab === "inbox" ? (
         <Card className="p-4">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground">
-                  <th className="py-3 px-2">Severity</th>
-                  <th className="py-3 px-2">Alert</th>
-                  <th className="py-3 px-2">Timestamp</th>
-                  <th className="py-3 px-2">Status</th>
-                  <th className="py-3 px-2 text-right">Actions</th>
+                  <Th sortKey="severity" pager={inboxPager}>Severity</Th>
+                  <Th sortKey="title" pager={inboxPager}>Alert</Th>
+                  <Th sortKey="created_at" pager={inboxPager}>Timestamp</Th>
+                  <Th sortKey="is_read" pager={inboxPager}>Status</Th>
+                  <Th align="right">Actions</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -123,13 +128,13 @@ export default function NotificationsPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground">
-                  <th className="py-3 px-2">Timestamp</th>
-                  <th className="py-3 px-2">Event</th>
-                  <th className="py-3 px-2">Channel</th>
-                  <th className="py-3 px-2">Recipient</th>
-                  <th className="py-3 px-2">Message</th>
-                  <th className="py-3 px-2">Status</th>
-                  <th className="py-3 px-2">Actions</th>
+                  <Th sortKey="created_at" pager={delPager}>Timestamp</Th>
+                  <Th sortKey="event_key" pager={delPager}>Event</Th>
+                  <Th sortKey="channel" pager={delPager}>Channel</Th>
+                  <Th sortKey="recipient" pager={delPager}>Recipient</Th>
+                  <Th sortKey="message_body" pager={delPager}>Message</Th>
+                  <Th sortKey="status" pager={delPager}>Status</Th>
+                  <Th>Actions</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -140,13 +145,17 @@ export default function NotificationsPage() {
                     <td className="py-3 px-2"><Badge tone="blue">{d.channel}</Badge></td>
                     <td className="py-3 px-2 font-mono text-xs">{d.recipient}</td>
                     <td className="py-3 px-2 text-xs max-w-md">{d.message_body}</td>
-                    <td className="py-3 px-2"><Badge tone="emerald">{d.status}</Badge></td>
+                    <td className="py-3 px-2">
+                      <Badge tone={d.status === "FAILED" ? "rose" : d.status === "QUEUED" ? "amber" : "emerald"}>{d.status}</Badge>
+                    </td>
                     <td className="py-3 px-2">
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={async () => {
-                          await apiFetch(`/notifications/deliveries/${d.id}/retry`, { method: "POST" });
+                          const res = await apiFetch<{ status: string; gateway_mode?: string; detail?: string }>(`/notifications/deliveries/${d.id}/retry`, { method: "POST" });
+                          setDispatchMsg(`${res.gateway_mode || "DISPATCH"} (${res.status}): ${res.detail || "Completed"}`);
+                          setTimeout(() => setDispatchMsg(""), 5000);
                           await load();
                         }}
                       >

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, ArrowRightLeft, History, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface VehicleRow {
   id: string;
@@ -216,20 +216,20 @@ export default function VehiclesPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("License Plate")}</th>
-                <th className="py-3 px-2">{tr("Make / Model / Year")}</th>
-                <th className="py-3 px-2">{tr("VIN")}</th>
-                <th className="py-3 px-2">{tr("Owner")}</th>
-                <th className="py-3 px-2">{tr("Fuel / Trans")}</th>
-                <th className="py-3 px-2">{tr("Odometer")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="license_plate" pager={pager}>{tr("License Plate")}</Th>
+                <Th sortKey="make" pager={pager}>{tr("Make / Model / Year")}</Th>
+                <Th sortKey="vin" pager={pager}>{tr("VIN")}</Th>
+                <Th sortKey="owner_name_en" pager={pager}>{tr("Owner")}</Th>
+                <Th sortKey="fuel_type" pager={pager}>{tr("Fuel / Trans")}</Th>
+                <Th sortKey="current_odometer_km" pager={pager}>{tr("Odometer")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {pager.pagedItems.map((v) => (
                 <tr key={v.id} className="hover:bg-muted/40">
                   <td className="py-3 px-2">
-                    <span className="inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-800 bg-card shadow-2xs">
+                    <span className="inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-800 bg-card shadow-sm">
                       <span className="bg-blue-800 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white">KH</span>
                       <span className="px-2 py-0.5 font-mono text-xs font-bold tracking-wide text-blue-950">{v.license_plate}</span>
                     </span>
@@ -248,15 +248,15 @@ export default function VehiclesPage() {
                   <td className="py-3 px-2 font-mono text-xs">{v.current_odometer_km.toLocaleString()} km</td>
                   <td className="py-3 px-2 text-right space-x-1.5">
                     {can("vehicles", "update") && (
-                      <Button size="sm" variant="outline" onClick={() => openEdit(v)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Edit Vehicle")} onClick={() => openEdit(v)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => openHistory(v.id)}>
+                    <Button size="sm" variant="outline" tooltip={tr("Service Dossier & Mileage Chart")} onClick={() => openHistory(v.id)}>
                       <History className="h-3.5 w-3.5" /> {tr("History")}
                     </Button>
                     {can("vehicles", "update") && (
-                      <Button size="sm" variant="ghost" onClick={() => setTransferTarget(v)}>
+                      <Button size="sm" variant="ghost" tooltip={tr("Transfer Vehicle Ownership")} onClick={() => setTransferTarget(v)}>
                         <ArrowRightLeft className="h-3.5 w-3.5" />
                       </Button>
                     )}
@@ -381,7 +381,7 @@ export default function VehiclesPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">{tr("Vehicle Photos")} ({(history.vehicle.photo_urls || []).length})</span>
                 {can("vehicles", "update") && (
-                  <label className="inline-flex cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent">
+                  <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-input bg-secondary px-2.5 text-xs font-medium text-secondary-foreground shadow-sm hover:bg-accent">
                     {tr("Upload Photo")}
                     <input
                       type="file"

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { FileDown, CreditCard, Ban, Plus, ShoppingBag, Trash2, Send, Search, FileMinus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface InvoiceRow {
   id: string;
@@ -221,14 +221,14 @@ export default function InvoicesPage() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-              <th className="py-3 px-2">{tr("Invoice #")}</th>
-              <th className="py-3 px-2">{tr("Customer")}</th>
-              <th className="py-3 px-2">{tr("Total (USD)")}</th>
-              <th className="py-3 px-2">{tr("Total (KHR)")}</th>
-              <th className="py-3 px-2">{tr("Paid")}</th>
-              <th className="py-3 px-2">{tr("Balance Due")}</th>
-              <th className="py-3 px-2">{tr("Status")}</th>
-              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+              <Th sortKey="invoice_number" pager={pager}>{tr("Invoice #")}</Th>
+              <Th sortKey="customer_name" pager={pager}>{tr("Customer")}</Th>
+              <Th sortKey="grand_total_usd" pager={pager}>{tr("Total (USD)")}</Th>
+              <Th sortKey="grand_total_khr" pager={pager}>{tr("Total (KHR)")}</Th>
+              <Th sortKey="paid_amount_usd" pager={pager}>{tr("Paid")}</Th>
+              <Th sortKey="balance_due_usd" pager={pager}>{tr("Balance Due")}</Th>
+              <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+              <Th align="right">{tr("Actions")}</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -242,17 +242,17 @@ export default function InvoicesPage() {
                 <td className="py-3 px-2 font-bold text-rose-600">{formatUSD(inv.balance_due_usd)}</td>
                 <td className="py-3 px-2"><Badge tone={statusTone(inv.status)}>{inv.status}</Badge></td>
                 <td className="py-3 px-2 text-right space-x-1">
-                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A4`, `${inv.invoice_number}-A4.pdf`)}>
+                  <Button size="sm" variant="outline" tooltip={tr("Download A4 Tax Invoice PDF")} onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=A4`, `${inv.invoice_number}-A4.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> A4
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=80MM`, `${inv.invoice_number}-80mm.pdf`)}>
+                  <Button size="sm" variant="outline" tooltip={tr("Download 80mm Thermal Receipt")} onClick={() => downloadFile(`/invoices/${inv.id}/pdf?paper_size=80MM`, `${inv.invoice_number}-80mm.pdf`)}>
                     80mm
                   </Button>
-                  <Button size="sm" variant="outline" title={tr("Send Invoice")} onClick={() => handleSendInvoice(inv)}>
+                  <Button size="sm" variant="outline" tooltip={tr("Send Invoice")} onClick={() => handleSendInvoice(inv)}>
                     <Send className="h-3.5 w-3.5" />
                   </Button>
                   {["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && can("payments", "create") && (
-                    <Button size="sm" variant="secondary" onClick={() => openPayModal(inv)}>
+                    <Button size="sm" variant="secondary" tooltip={tr("Collect Payment")} onClick={() => openPayModal(inv)}>
                       <CreditCard className="h-3.5 w-3.5" /> {tr("Pay")}
                     </Button>
                   )}
@@ -260,7 +260,7 @@ export default function InvoicesPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      title={tr("Credit Note")}
+                      tooltip={tr("Issue Credit Note")}
                       onClick={() => {
                         setCreditTarget(inv);
                         setCreditForm({ amount_usd: String(inv.balance_due_usd), reason: "Price / goodwill adjustment" });
@@ -271,7 +271,7 @@ export default function InvoicesPage() {
                     </Button>
                   )}
                   {inv.status !== "CANCELLED" && can("invoices", "cancel") && (
-                    <Button size="sm" variant="ghost" onClick={() => handleCancel(inv)}>
+                    <Button size="sm" variant="ghost" tooltip={tr("Cancel Invoice")} onClick={() => handleCancel(inv)}>
                       <Ban className="h-3.5 w-3.5 text-rose-600" />
                     </Button>
                   )}
@@ -403,7 +403,7 @@ export default function InvoicesPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="font-semibold">{formatUSD(it.quantity * it.unit_price_usd)}</span>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setCounterItems((prev) => prev.filter((_, i) => i !== idx))}>
+                    <Button type="button" size="sm" variant="ghost" tooltip={tr("Remove Item")} onClick={() => setCounterItems((prev) => prev.filter((_, i) => i !== idx))}>
                       <Trash2 className="h-3.5 w-3.5 text-rose-600" />
                     </Button>
                   </div>

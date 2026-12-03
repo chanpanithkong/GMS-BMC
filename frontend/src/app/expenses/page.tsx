@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, CheckCircle2, XCircle, Banknote, FileDown, Paperclip } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, Tooltip, usePagination } from "@/components/ui";
 
 interface ExpenseRow {
   id: string;
@@ -114,16 +114,16 @@ export default function ExpensesPage() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-              <th className="py-3 px-2">{tr("Expense #")}</th>
-              <th className="py-3 px-2">{tr("Date")}</th>
-              <th className="py-3 px-2">{tr("Category")}</th>
-              <th className="py-3 px-2">{tr("Payee")}</th>
-              <th className="py-3 px-2">{tr("Description")}</th>
-              <th className="py-3 px-2">{tr("Amount (USD)")}</th>
-              <th className="py-3 px-2">{tr("Amount (KHR)")}</th>
-              <th className="py-3 px-2">{tr("Method")}</th>
-              <th className="py-3 px-2">{tr("Status")}</th>
-              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+              <Th sortKey="expense_no" pager={pager}>{tr("Expense #")}</Th>
+              <Th sortKey="expense_date" pager={pager}>{tr("Date")}</Th>
+              <Th sortKey="category" pager={pager}>{tr("Category")}</Th>
+              <Th sortKey="payee_vendor" pager={pager}>{tr("Payee")}</Th>
+              <Th sortKey="description" pager={pager}>{tr("Description")}</Th>
+              <Th sortKey="amount_usd" pager={pager}>{tr("Amount (USD)")}</Th>
+              <Th sortKey="amount_khr" pager={pager}>{tr("Amount (KHR)")}</Th>
+              <Th sortKey="payment_method" pager={pager}>{tr("Method")}</Th>
+              <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+              <Th align="right">{tr("Actions")}</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -139,9 +139,11 @@ export default function ExpensesPage() {
                     <div className="flex items-center gap-1.5">
                       <span>{e.description}</span>
                       {e.receipt_url && (
-                        <a href={e.receipt_url} target="_blank" rel="noreferrer" className="text-primary hover:underline" title={tr("View Receipt")}>
-                          <Paperclip className="h-3.5 w-3.5" />
-                        </a>
+                        <Tooltip content={tr("View Receipt")} side="top">
+                          <a href={e.receipt_url} target="_blank" rel="noreferrer" aria-label={tr("View Receipt")} className="text-primary hover:underline">
+                            <Paperclip className="h-3.5 w-3.5" />
+                          </a>
+                        </Tooltip>
                       )}
                     </div>
                     {e.rejection_reason && <div className="text-[11px] text-rose-600">{e.rejection_reason}</div>}
@@ -207,7 +209,7 @@ export default function ExpensesPage() {
           <Input type="number" step="0.01" placeholder="Amount (USD)*" value={form.amount_usd} onChange={(e) => setForm({ ...form, amount_usd: e.target.value })} required />
           <div className="flex gap-2">
             <Input placeholder={tr("Receipt URL (optional)")} value={form.receipt_url} onChange={(e) => setForm({ ...form, receipt_url: e.target.value })} />
-            <label className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-accent">
+            <label className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-lg border border-input bg-secondary px-3 text-xs font-medium text-secondary-foreground shadow-sm hover:bg-accent">
               {tr("Upload Receipt")}
               <input
                 type="file"

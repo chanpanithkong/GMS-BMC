@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ArrowLeftRight, SlidersHorizontal, RotateCcw, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface StockRow {
   id: string;
@@ -176,12 +176,12 @@ export default function InventoryPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Warehouse")}</th>
-                <th className="py-3 px-2">{tr("SKU")}</th>
-                <th className="py-3 px-2">{tr("Part Name")}</th>
-                <th className="py-3 px-2">{tr("On Hand")}</th>
-                <th className="py-3 px-2">{tr("WAC Cost")}</th>
-                <th className="py-3 px-2">{tr("Asset Value")}</th>
+                <Th sortKey="warehouse_name" pager={stocksPager}>{tr("Warehouse")}</Th>
+                <Th sortKey="sku" pager={stocksPager}>{tr("SKU")}</Th>
+                <Th sortKey="part_name_en" pager={stocksPager}>{tr("Part Name")}</Th>
+                <Th sortKey="stock_on_hand" pager={stocksPager}>{tr("On Hand")}</Th>
+                <Th sortKey="wac_cost_usd" pager={stocksPager}>{tr("WAC Cost")}</Th>
+                <Th sortKey="total_value_usd" pager={stocksPager}>{tr("Asset Value")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -201,13 +201,13 @@ export default function InventoryPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Timestamp")}</th>
-                <th className="py-3 px-2">{tr("Ref #")}</th>
-                <th className="py-3 px-2">{tr("Txn Type")}</th>
-                <th className="py-3 px-2">{tr("Part")}</th>
-                <th className="py-3 px-2">{tr("Warehouse")}</th>
-                <th className="py-3 px-2">{tr("Qty (+/-)")}</th>
-                <th className="py-3 px-2">{tr("Balance After")}</th>
+                <Th sortKey="created_at" pager={ledgerPager}>{tr("Timestamp")}</Th>
+                <Th sortKey="reference_no" pager={ledgerPager}>{tr("Ref #")}</Th>
+                <Th sortKey="txn_type" pager={ledgerPager}>{tr("Txn Type")}</Th>
+                <Th sortKey="sku" pager={ledgerPager}>{tr("Part")}</Th>
+                <Th sortKey="warehouse_name" pager={ledgerPager}>{tr("Warehouse")}</Th>
+                <Th sortKey="qty_delta" pager={ledgerPager}>{tr("Qty (+/-)")}</Th>
+                <Th sortKey="balance_after" pager={ledgerPager}>{tr("Balance After")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -238,9 +238,9 @@ export default function InventoryPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Code")}</th>
-                  <th className="py-3 px-2">{tr("Name")}</th>
-                  <th className="py-3 px-2">{tr("Default")}</th>
+                  <Th sortKey="code" pager={whPager}>{tr("Code")}</Th>
+                  <Th sortKey="name_en" pager={whPager}>{tr("Name")}</Th>
+                  <Th sortKey="is_default" pager={whPager}>{tr("Default")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, PackagePlus, FileDown, RotateCcw, Banknote, CheckCircle, XCircle, Receipt } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface PORow {
   id: string;
@@ -276,13 +276,13 @@ export default function PurchasingPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("PO #")}</th>
-                <th className="py-3 px-2">{tr("Supplier")}</th>
-                <th className="py-3 px-2">{tr("Order Date")}</th>
-                <th className="py-3 px-2">{tr("Total ($)")}</th>
-                <th className="py-3 px-2">{tr("Paid")}</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="po_number" pager={poPager}>{tr("PO #")}</Th>
+                <Th sortKey="supplier_name" pager={poPager}>{tr("Supplier")}</Th>
+                <Th sortKey="order_date" pager={poPager}>{tr("Order Date")}</Th>
+                <Th sortKey="total_amount_usd" pager={poPager}>{tr("Total ($)")}</Th>
+                <Th sortKey="paid_amount_usd" pager={poPager}>{tr("Paid")}</Th>
+                <Th sortKey="status" pager={poPager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -295,16 +295,16 @@ export default function PurchasingPage() {
                   <td className="py-3 px-2 text-xs text-muted-foreground">{formatUSD(p.paid_amount_usd)}</td>
                   <td className="py-3 px-2"><Badge tone={statusTone(p.status)}>{p.status}</Badge></td>
                   <td className="py-3 px-2 text-right space-x-1">
-                    <Button size="sm" variant="outline" onClick={() => downloadFile(`/purchase-orders/${p.id}/pdf`, `${p.po_number}.pdf`)}>
+                    <Button size="sm" variant="outline" tooltip={tr("Download Purchase Order PDF")} onClick={() => downloadFile(`/purchase-orders/${p.id}/pdf`, `${p.po_number}.pdf`)}>
                       <FileDown className="h-3.5 w-3.5" /> PDF
                     </Button>
                     {p.status === "DRAFT" && can("purchasing", "approve") && (
-                      <Button size="sm" variant="outline" onClick={async () => { await apiFetch(`/purchase-orders/${p.id}/approve`, { method: "POST" }); await load(); }}>
+                      <Button size="sm" variant="outline" tooltip={tr("Approve Purchase Order")} onClick={async () => { await apiFetch(`/purchase-orders/${p.id}/approve`, { method: "POST" }); await load(); }}>
                         <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> {tr("Approve")}
                       </Button>
                     )}
                     {["APPROVED", "PARTIAL_RECEIVED"].includes(p.status) && can("purchasing", "create") && (
-                      <Button size="sm" variant="secondary" onClick={() => setGrnTarget(p)}>
+                      <Button size="sm" variant="secondary" tooltip={tr("Record Goods Received Note (Stock In)")} onClick={() => setGrnTarget(p)}>
                         <PackagePlus className="h-3.5 w-3.5" /> {tr("Receive GRN")}
                       </Button>
                     )}
@@ -312,6 +312,7 @@ export default function PurchasingPage() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        tooltip={tr("Cancel Purchase Order")}
                         onClick={async () => {
                           const reason = window.prompt("Cancel PO reason (min 5 chars):", "Cancelled by buyer");
                           if (!reason || reason.trim().length < 5) return;
@@ -323,12 +324,12 @@ export default function PurchasingPage() {
                       </Button>
                     )}
                     {p.paid_amount_usd < p.total_amount_usd && can("purchasing", "approve") && (
-                      <Button size="sm" variant="outline" onClick={() => { setErr(""); setPayTarget(p); setPayForm({ amount_usd: String(Math.max(0.01, p.total_amount_usd - p.paid_amount_usd)), payment_method: "BANK_TRANSFER", notes: "" }); }}>
+                      <Button size="sm" variant="outline" tooltip={tr("Record Supplier Payment")} onClick={() => { setErr(""); setPayTarget(p); setPayForm({ amount_usd: String(Math.max(0.01, p.total_amount_usd - p.paid_amount_usd)), payment_method: "BANK_TRANSFER", notes: "" }); }}>
                         <Banknote className="h-3.5 w-3.5" /> {tr("Pay")}
                       </Button>
                     )}
                     {["PARTIAL_RECEIVED", "RECEIVED"].includes(p.status) && can("purchasing", "create") && (
-                      <Button size="sm" variant="ghost" onClick={() => { setErr(""); setRetTarget(p); setRetForm({ part_id: p.items[0]?.spare_part_id || "", quantity: "1", reason: "Damaged / Defective on arrival" }); }}>
+                      <Button size="sm" variant="ghost" tooltip={tr("Return Parts to Supplier")} onClick={() => { setErr(""); setRetTarget(p); setRetForm({ part_id: p.items[0]?.spare_part_id || "", quantity: "1", reason: "Damaged / Defective on arrival" }); }}>
                         <RotateCcw className="h-3.5 w-3.5 text-rose-600" />
                       </Button>
                     )}
@@ -341,10 +342,10 @@ export default function PurchasingPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("GRN #")}</th>
-                <th className="py-3 px-2">{tr("Supplier Invoice #")}</th>
-                <th className="py-3 px-2">{tr("Received Date")}</th>
-                <th className="py-3 px-2">{tr("Total Value ($)")}</th>
+                <Th sortKey="grn_number" pager={grnPager}>{tr("GRN #")}</Th>
+                <Th sortKey="supplier_inv_no" pager={grnPager}>{tr("Supplier Invoice #")}</Th>
+                <Th sortKey="received_date" pager={grnPager}>{tr("Received Date")}</Th>
+                <Th sortKey="total_received_usd" pager={grnPager}>{tr("Total Value ($)")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -362,13 +363,13 @@ export default function PurchasingPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">SI #</th>
-                <th className="py-3 px-2">Vendor Inv #</th>
-                <th className="py-3 px-2">Supplier</th>
-                <th className="py-3 px-2">Due Date</th>
-                <th className="py-3 px-2">Amount ($)</th>
-                <th className="py-3 px-2">Status</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="invoice_no" pager={siPager}>SI #</Th>
+                <Th sortKey="supplier_inv_no" pager={siPager}>Vendor Inv #</Th>
+                <Th sortKey="supplier_name" pager={siPager}>Supplier</Th>
+                <Th sortKey="due_date" pager={siPager}>Due Date</Th>
+                <Th sortKey="amount_usd" pager={siPager}>Amount ($)</Th>
+                <Th sortKey="status" pager={siPager}>Status</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -395,12 +396,12 @@ export default function PurchasingPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Return #")}</th>
-                <th className="py-3 px-2">{tr("PO #")}</th>
-                <th className="py-3 px-2">{tr("Spare Part")}</th>
-                <th className="py-3 px-2">{tr("Qty")}</th>
-                <th className="py-3 px-2">{tr("Total ($)")}</th>
-                <th className="py-3 px-2">{tr("Reason")}</th>
+                <Th sortKey="return_number" pager={retPager}>{tr("Return #")}</Th>
+                <Th sortKey="po_number" pager={retPager}>{tr("PO #")}</Th>
+                <Th sortKey="sku" pager={retPager}>{tr("Spare Part")}</Th>
+                <Th sortKey="quantity" pager={retPager}>{tr("Qty")}</Th>
+                <Th sortKey="total_usd" pager={retPager}>{tr("Total ($)")}</Th>
+                <Th sortKey="reason" pager={retPager}>{tr("Reason")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -420,12 +421,12 @@ export default function PurchasingPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Ref #")}</th>
-                <th className="py-3 px-2">{tr("Supplier")}</th>
-                <th className="py-3 px-2">{tr("PO #")}</th>
-                <th className="py-3 px-2">{tr("Date")}</th>
-                <th className="py-3 px-2">{tr("Method")}</th>
-                <th className="py-3 px-2">{tr("Amount ($)")}</th>
+                <Th sortKey="payment_ref" pager={spayPager}>{tr("Ref #")}</Th>
+                <Th sortKey="supplier_name" pager={spayPager}>{tr("Supplier")}</Th>
+                <Th sortKey="po_number" pager={spayPager}>{tr("PO #")}</Th>
+                <Th sortKey="payment_date" pager={spayPager}>{tr("Date")}</Th>
+                <Th sortKey="payment_method" pager={spayPager}>{tr("Method")}</Th>
+                <Th sortKey="amount_usd" pager={spayPager}>{tr("Amount ($)")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -491,7 +492,7 @@ export default function PurchasingPage() {
           <Input placeholder="Supplier Delivery Note / Invoice #" value={supInvNo} onChange={(e) => setSupInvNo(e.target.value)} required />
           <div className="flex items-center gap-2">
             <Input placeholder="Delivery Note Photo URL" value={grnPhotoUrl} onChange={(e) => setGrnPhotoUrl(e.target.value)} />
-            <label className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 py-2 text-xs font-medium text-foreground hover:bg-accent">
+            <label className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-lg border border-input bg-secondary px-3 text-xs font-medium text-secondary-foreground shadow-sm hover:bg-accent">
               {tr("Upload Delivery Photo")}
               <input
                 type="file"

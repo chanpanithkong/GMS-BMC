@@ -1,8 +1,6 @@
 from datetime import datetime, timezone
-import os
 import uuid
 from fastapi import APIRouter, Depends
-import httpx
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +9,7 @@ from app.core.deps import CurrentUser, require_permission
 from app.core.exceptions import not_found
 from app.models.finance import Notification, NotificationLog
 from app.schemas.common import ok
+from app.services.messaging_service import dispatch_notification_log
 
 router = APIRouter(prefix="/notifications", tags=["Notifications & Deliveries (M18)"])
 
@@ -112,20 +111,6 @@ async def retry_notification_delivery(
     if not log:
         raise not_found("Delivery log")
 
-    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    if log.channel == "TELEGRAM" and bot_token and log.recipient.lstrip("-").isdigit():
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.post(
-                    f"https://api.telegram.org/bot{bot_token}/sendMessage",
-                    json={"chat_id": log.recipient, "text": log.message_body},
-                )
-                log.status = "SENT" if r.status_code == 200 else "FAILED"
-        except Exception:
-            log.status = "FAILED"
-    else:
-        # Sandbox / internal gateway mark sent
-        log.status = "SENT"
-
+    status, mode, detail = await dispatch_notification_log(log)
     await db.commit()
-    return ok({"id": str(log.id), "status": log.status})
+    return ok({"id": str(log.id), "status": status, "gateway_mode": mode, "detail": detail})

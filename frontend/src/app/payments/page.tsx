@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Calculator, CheckCircle, Ban } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface PaymentRow {
   id: string;
@@ -227,13 +227,13 @@ export default function PaymentsPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Receipt #")}</th>
-                <th className="py-3 px-2">{tr("Method")}</th>
-                <th className="py-3 px-2">{tr("Native Tender")}</th>
-                <th className="py-3 px-2">{tr("USD Equiv")}</th>
-                <th className="py-3 px-2">{tr("Paid At")}</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="payment_no" pager={paymentsPager}>{tr("Receipt #")}</Th>
+                <Th sortKey="method" pager={paymentsPager}>{tr("Method")}</Th>
+                <Th sortKey="amount_native" pager={paymentsPager}>{tr("Native Tender")}</Th>
+                <Th sortKey="amount_usd_equiv" pager={paymentsPager}>{tr("USD Equiv")}</Th>
+                <Th sortKey="paid_at" pager={paymentsPager}>{tr("Paid At")}</Th>
+                <Th sortKey="is_voided" pager={paymentsPager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -264,13 +264,13 @@ export default function PaymentsPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Closing #")}</th>
-                <th className="py-3 px-2">{tr("Shift Date")}</th>
-                <th className="py-3 px-2">{tr("Expected (USD / KHR)")}</th>
-                <th className="py-3 px-2">{tr("Counted (USD / KHR)")}</th>
-                <th className="py-3 px-2">{tr("Variance ($)")}</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="closing_no" pager={closingsPager}>{tr("Closing #")}</Th>
+                <Th sortKey="shift_date" pager={closingsPager}>{tr("Shift Date")}</Th>
+                <Th sortKey="expected_usd" pager={closingsPager}>{tr("Expected (USD / KHR)")}</Th>
+                <Th sortKey="counted_usd" pager={closingsPager}>{tr("Counted (USD / KHR)")}</Th>
+                <Th sortKey="variance_usd" pager={closingsPager}>{tr("Variance ($)")}</Th>
+                <Th sortKey="status" pager={closingsPager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -297,13 +297,13 @@ export default function PaymentsPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">Refund #</th>
-                <th className="py-3 px-2">Invoice #</th>
-                <th className="py-3 px-2">Customer</th>
-                <th className="py-3 px-2">Amount ($)</th>
-                <th className="py-3 px-2">Reason</th>
-                <th className="py-3 px-2">Status</th>
-                <th className="py-3 px-2 text-right">Actions</th>
+                <Th sortKey="refund_no" pager={refundsPager}>Refund #</Th>
+                <Th sortKey="invoice_number" pager={refundsPager}>Invoice #</Th>
+                <Th sortKey="customer_name" pager={refundsPager}>Customer</Th>
+                <Th sortKey="amount_usd" pager={refundsPager}>Amount ($)</Th>
+                <Th sortKey="reason" pager={refundsPager}>Reason</Th>
+                <Th sortKey="status" pager={refundsPager}>Status</Th>
+                <Th align="right">Actions</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -331,13 +331,13 @@ export default function PaymentsPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">Deposit #</th>
-                <th className="py-3 px-2">{tr("Customer")}</th>
-                <th className="py-3 px-2">{tr("Method")}</th>
-                <th className="py-3 px-2">Deposited</th>
-                <th className="py-3 px-2">Remaining</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="deposit_no" pager={depositsPager}>Deposit #</Th>
+                <Th sortKey="customer_name" pager={depositsPager}>{tr("Customer")}</Th>
+                <Th sortKey="method" pager={depositsPager}>{tr("Method")}</Th>
+                <Th sortKey="amount_usd" pager={depositsPager}>Deposited</Th>
+                <Th sortKey="remaining_usd" pager={depositsPager}>Remaining</Th>
+                <Th sortKey="status" pager={depositsPager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">

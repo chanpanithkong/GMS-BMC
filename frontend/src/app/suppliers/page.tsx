@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Eye, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, statusTone, Th, usePagination } from "@/components/ui";
 
 interface SupplierRow {
   id: string;
@@ -124,14 +124,14 @@ export default function SuppliersPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Code")}</th>
-                  <th className="py-3 px-2">{tr("Company Name")}</th>
-                  <th className="py-3 px-2">{tr("Contact Person")}</th>
-                  <th className="py-3 px-2">{tr("Phone")}</th>
-                  <th className="py-3 px-2">{tr("Terms")}</th>
-                  <th className="py-3 px-2">{tr("Open POs")}</th>
-                  <th className="py-3 px-2">{tr("Payable Balance")}</th>
-                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                  <Th sortKey="supplier_code" pager={pager}>{tr("Code")}</Th>
+                  <Th sortKey="company_name" pager={pager}>{tr("Company Name")}</Th>
+                  <Th sortKey="contact_person" pager={pager}>{tr("Contact Person")}</Th>
+                  <Th sortKey="phone" pager={pager}>{tr("Phone")}</Th>
+                  <Th sortKey="payment_terms_days" pager={pager}>{tr("Terms")}</Th>
+                  <Th sortKey="open_pos" pager={pager}>{tr("Open POs")}</Th>
+                  <Th sortKey="payable_balance_usd" pager={pager}>{tr("Payable Balance")}</Th>
+                  <Th align="right">{tr("Actions")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -145,13 +145,14 @@ export default function SuppliersPage() {
                     <td className="py-3 px-2">{s.open_pos}</td>
                     <td className="py-3 px-2 font-semibold text-amber-700">{formatUSD(s.payable_balance_usd)}</td>
                     <td className="py-3 px-2 text-right space-x-1">
-                      <Button size="sm" variant="outline" onClick={async () => setDetail(await apiFetch<SupplierDetail>(`/suppliers/${s.id}`))}>
+                      <Button size="sm" variant="outline" tooltip={tr("View Supplier Aging & Balance")} onClick={async () => setDetail(await apiFetch<SupplierDetail>(`/suppliers/${s.id}`))}>
                         <Eye className="h-3.5 w-3.5" /> {tr("Aging")}
                       </Button>
                       {can("purchasing", "update") && (
                         <Button
                           size="sm"
                           variant="outline"
+                          tooltip={tr("Edit Supplier")}
                           onClick={() => {
                             setEditingId(s.id);
                             setForm({
@@ -193,12 +194,12 @@ export default function SuppliersPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Ref #")}</th>
-                  <th className="py-3 px-2">{tr("Supplier")}</th>
-                  <th className="py-3 px-2">{tr("PO #")}</th>
-                  <th className="py-3 px-2">{tr("Date")}</th>
-                  <th className="py-3 px-2">{tr("Method")}</th>
-                  <th className="py-3 px-2">{tr("Amount ($)")}</th>
+                  <Th sortKey="payment_ref" pager={payPager}>{tr("Ref #")}</Th>
+                  <Th sortKey="supplier_name" pager={payPager}>{tr("Supplier")}</Th>
+                  <Th sortKey="po_number" pager={payPager}>{tr("PO #")}</Th>
+                  <Th sortKey="payment_date" pager={payPager}>{tr("Date")}</Th>
+                  <Th sortKey="payment_method" pager={payPager}>{tr("Method")}</Th>
+                  <Th sortKey="amount_usd" pager={payPager}>{tr("Amount ($)")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">

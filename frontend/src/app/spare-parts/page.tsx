@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Barcode, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface PartRow {
   id: string;
@@ -167,15 +167,15 @@ export default function SparePartsPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("SKU / Barcode")}</th>
-                <th className="py-3 px-2">{tr("Part Name (EN / KM)")}</th>
-                <th className="py-3 px-2">{tr("Category")}</th>
-                <th className="py-3 px-2">{tr("Bin")}</th>
-                <th className="py-3 px-2">{tr("WAC Cost")}</th>
-                <th className="py-3 px-2">{tr("Sell Price")}</th>
-                <th className="py-3 px-2">{tr("Stock")}</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="sku" pager={pager}>{tr("SKU / Barcode")}</Th>
+                <Th sortKey="name_en" pager={pager}>{tr("Part Name (EN / KM)")}</Th>
+                <Th sortKey="category" pager={pager}>{tr("Category")}</Th>
+                <Th sortKey="bin_location" pager={pager}>{tr("Bin")}</Th>
+                <Th sortKey="wac_cost_usd" pager={pager}>{tr("WAC Cost")}</Th>
+                <Th sortKey="selling_price_usd" pager={pager}>{tr("Sell Price")}</Th>
+                <Th sortKey="total_stock" pager={pager}>{tr("Stock")}</Th>
+                <Th sortKey="is_low_stock" pager={pager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -201,7 +201,7 @@ export default function SparePartsPage() {
                   </td>
                   <td className="py-3 px-2 text-right">
                     {can("spare_parts", "update") && (
-                      <Button size="sm" variant="outline" onClick={() => openEdit(p)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Edit Spare Part")} onClick={() => openEdit(p)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
                     )}

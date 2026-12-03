@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Save, Plus, Power, Send, Shield, Database, FileDown } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface SettingsData {
   garage_name_en: string;
@@ -40,6 +40,8 @@ interface RoleRow {
 }
 interface SystemHealthData {
   database: string;
+  worker_active?: boolean;
+  worker_interval_seconds?: number;
   counts: Record<string, number>;
   number_prefixes: Record<string, string>;
   sequences: { id: string; doc_type: string; year: number; last_number: number }[];
@@ -102,13 +104,27 @@ interface InsTemplateRow {
   code: string;
   name_en: string;
   name_km?: string;
-  sections: string[];
+  sections: (string | { key?: string; label_en?: string })[];
   is_default: boolean;
+}
+interface TenantRow {
+  id: string;
+  tenant_code: string;
+  name: string;
+  plan_tier: string;
+  status: string;
+  max_branches: number;
+  max_users: number;
+  active_branches: number;
+  active_users: number;
+  contact_email?: string;
+  domain?: string;
+  notes?: string;
 }
 
 export default function SettingsPage() {
-  const { t, tr, can, setExchangeRate } = useAuth();
-  const [tab, setTab] = useState<"profile" | "users" | "branches" | "templates" | "catalogs" | "rbac" | "system" | "audit">("profile");
+  const { user, t, tr, can, setExchangeRate } = useAuth();
+  const [tab, setTab] = useState<"profile" | "users" | "branches" | "templates" | "catalogs" | "rbac" | "tenants" | "system" | "audit">("profile");
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
@@ -118,6 +134,7 @@ export default function SettingsPage() {
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [makes, setMakes] = useState<MakeRow[]>([]);
   const [insTemplates, setInsTemplates] = useState<InsTemplateRow[]>([]);
+  const [tenants, setTenants] = useState<TenantRow[]>([]);
   const [sysHealth, setSysHealth] = useState<SystemHealthData | null>(null);
   const rolesPager = usePagination(roles);
   const auditsPager = usePagination(audits);
@@ -127,6 +144,7 @@ export default function SettingsPage() {
   const templatesPager = usePagination(templates);
   const makesPager = usePagination(makes);
   const insTplPager = usePagination(insTemplates);
+  const tenantsPager = usePagination(tenants);
   const seqsPager = usePagination(sysHealth?.sequences || []);
   const jobsPager = usePagination(sysHealth?.jobs || []);
   const [seqEdits, setSeqEdits] = useState<Record<string, string>>({});
@@ -145,13 +163,17 @@ export default function SettingsPage() {
   const [makeForm, setMakeForm] = useState({ make_name: "", country: "Japan", model_name: "", vehicle_type: "SEDAN" });
   const [insTplOpen, setInsTplOpen] = useState(false);
   const [insTplForm, setInsTplForm] = useState({ code: "", name_en: "", sections_csv: "Exterior, Brakes, Tires, Engine, Electrical" });
+  const [tenantOpen, setTenantOpen] = useState(false);
+  const [tenantForm, setTenantForm] = useState({ tenant_code: "", name: "", plan_tier: "PRO", max_branches: "5", max_users: "50", contact_email: "", domain: "" });
   const [prefixesDraft, setPrefixesDraft] = useState<Record<string, string>>({});
   const [csvType, setCsvType] = useState<"CUSTOMERS" | "SPARE_PARTS">("CUSTOMERS");
   const [csvText, setCsvText] = useState("name_en,phone_primary,customer_type\nSokha Chan,012445566,INDIVIDUAL");
   const [importResult, setImportResult] = useState("");
 
+  const isPlatformAdmin = user?.role_code === "SUPER_ADMIN" || user?.role_code === "GARAGE_OWNER";
+
   const load = useCallback(async () => {
-    const [s, r, a, u, br, tx, tp, mk, it, sh] = await Promise.all([
+    const [s, r, a, u, br, tx, tp, mk, it, sh, tnt] = await Promise.all([
       apiFetch<SettingsData>("/settings"),
       can("users", "view") ? apiFetch<RoleRow[]>("/roles") : Promise.resolve([]),
       can("settings", "view") ? apiFetch<AuditRow[]>("/audit-logs?limit=50") : Promise.resolve([]),
@@ -162,6 +184,7 @@ export default function SettingsPage() {
       can("vehicles", "view") ? apiFetch<MakeRow[]>("/vehicles/makes/catalog") : Promise.resolve([]),
       can("inspections", "view") ? apiFetch<InsTemplateRow[]>("/inspections/templates/list") : Promise.resolve([]),
       can("settings", "view") ? apiFetch<SystemHealthData>("/system/health") : Promise.resolve(null),
+      isPlatformAdmin ? apiFetch<TenantRow[]>("/tenants").catch(() => []) : Promise.resolve([]),
     ]);
     setSettings(s);
     setRoles(r);
@@ -173,11 +196,12 @@ export default function SettingsPage() {
     setMakes(mk);
     setInsTemplates(it);
     setSysHealth(sh);
+    setTenants(tnt);
     if (sh?.number_prefixes) setPrefixesDraft(sh.number_prefixes);
     if (r.length > 0 && !userForm.role_id) {
       setUserForm((f) => ({ ...f, role_id: r[0].id }));
     }
-  }, [can]);
+  }, [can, isPlatformAdmin]);
 
   useEffect(() => {
     load();
@@ -306,6 +330,11 @@ export default function SettingsPage() {
         <Button size="sm" variant={tab === "rbac" ? "primary" : "outline"} onClick={() => setTab("rbac")}>
           {tr("Roles & RBAC Matrix")}
         </Button>
+        {isPlatformAdmin && (
+          <Button size="sm" variant={tab === "tenants" ? "primary" : "outline"} onClick={() => setTab("tenants")}>
+            {tr("Platform Tenants")}
+          </Button>
+        )}
         <Button size="sm" variant={tab === "system" ? "primary" : "outline"} onClick={() => setTab("system")}>
           {tr("System & Backup")}
         </Button>
@@ -383,12 +412,12 @@ export default function SettingsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border uppercase text-muted-foreground">
-                <th className="py-2.5 px-2">{tr("Username")}</th>
-                <th className="py-2.5 px-2">{tr("Name")}</th>
-                <th className="py-2.5 px-2">{tr("Role")}</th>
-                <th className="py-2.5 px-2">{tr("Phone")}</th>
-                <th className="py-2.5 px-2">{tr("Status")}</th>
-                <th className="py-2.5 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="username" pager={usersPager} className="py-2.5 px-2">{tr("Username")}</Th>
+                <Th sortKey="full_name_en" pager={usersPager} className="py-2.5 px-2">{tr("Name")}</Th>
+                <Th sortKey="role_code" pager={usersPager} className="py-2.5 px-2">{tr("Role")}</Th>
+                <Th sortKey="phone" pager={usersPager} className="py-2.5 px-2">{tr("Phone")}</Th>
+                <Th sortKey="is_active" pager={usersPager} className="py-2.5 px-2">{tr("Status")}</Th>
+                <Th align="right" className="py-2.5 px-2">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -438,10 +467,10 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Code</th>
-                  <th className="py-2 px-2">{tr("Name")}</th>
-                  <th className="py-2 px-2">Bays</th>
-                  <th className="py-2 px-2">{tr("Phone")}</th>
+                  <Th sortKey="code" pager={branchesPager} className="py-2 px-2">Code</Th>
+                  <Th sortKey="name_en" pager={branchesPager} className="py-2 px-2">{tr("Name")}</Th>
+                  <Th sortKey="bay_count" pager={branchesPager} className="py-2 px-2">Bays</Th>
+                  <Th sortKey="phone" pager={branchesPager} className="py-2 px-2">{tr("Phone")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -477,10 +506,10 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Code</th>
-                  <th className="py-2 px-2">{tr("Name")}</th>
-                  <th className="py-2 px-2">Rate %</th>
-                  <th className="py-2 px-2">Mode</th>
+                  <Th sortKey="code" pager={taxCodesPager} className="py-2 px-2">Code</Th>
+                  <Th sortKey="name_en" pager={taxCodesPager} className="py-2 px-2">{tr("Name")}</Th>
+                  <Th sortKey="rate_pct" pager={taxCodesPager} className="py-2 px-2">Rate %</Th>
+                  <Th sortKey="is_inclusive" pager={taxCodesPager} className="py-2 px-2">Mode</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -512,10 +541,10 @@ export default function SettingsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border uppercase text-muted-foreground">
-                <th className="py-2.5 px-2">Event Key</th>
-                <th className="py-2.5 px-2">Channel</th>
-                <th className="py-2.5 px-2">Template (EN / KM)</th>
-                <th className="py-2.5 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="event_key" pager={templatesPager} className="py-2.5 px-2">Event Key</Th>
+                <Th sortKey="channel" pager={templatesPager} className="py-2.5 px-2">Channel</Th>
+                <Th sortKey="template_en" pager={templatesPager} className="py-2.5 px-2">Template (EN / KM)</Th>
+                <Th align="right" className="py-2.5 px-2">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -563,9 +592,9 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Make</th>
-                  <th className="py-2 px-2">Country</th>
-                  <th className="py-2 px-2">Models</th>
+                  <Th sortKey="name" pager={makesPager} className="py-2 px-2">Make</Th>
+                  <Th sortKey="country" pager={makesPager} className="py-2 px-2">Country</Th>
+                  <Th sortKey="models.length" pager={makesPager} className="py-2 px-2">Models</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -599,9 +628,9 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Code</th>
-                  <th className="py-2 px-2">{tr("Name")}</th>
-                  <th className="py-2 px-2">Sections</th>
+                  <Th sortKey="code" pager={insTplPager} className="py-2 px-2">Code</Th>
+                  <Th sortKey="name_en" pager={insTplPager} className="py-2 px-2">{tr("Name")}</Th>
+                  <Th sortKey="sections.length" pager={insTplPager} className="py-2 px-2">Sections</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -611,8 +640,10 @@ export default function SettingsPage() {
                     <td className="py-2.5 px-2 font-medium">{it.name_en}</td>
                     <td className="py-2.5 px-2">
                       <div className="flex flex-wrap gap-1">
-                        {it.sections.map((sec, idx) => (
-                          <Badge key={idx} tone="blue">{sec}</Badge>
+                        {(it.sections || []).map((sec, idx) => (
+                          <Badge key={idx} tone="blue">
+                            {typeof sec === "string" ? sec : (sec as { label_en?: string; key?: string })?.label_en || (sec as { label_en?: string; key?: string })?.key || "-"}
+                          </Badge>
                         ))}
                       </div>
                     </td>
@@ -630,10 +661,10 @@ export default function SettingsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border uppercase text-muted-foreground">
-                <th className="py-2.5 px-2">Role Code</th>
-                <th className="py-2.5 px-2">Title (EN / KM)</th>
-                <th className="py-2.5 px-2">Authorized Modules</th>
-                <th className="py-2.5 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="code" pager={rolesPager} className="py-2.5 px-2">Role Code</Th>
+                <Th sortKey="name_en" pager={rolesPager} className="py-2.5 px-2">Title (EN / KM)</Th>
+                <Th className="py-2.5 px-2">Authorized Modules</Th>
+                <Th align="right" className="py-2.5 px-2">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -688,10 +719,13 @@ export default function SettingsPage() {
         <div className="space-y-5">
           <Card className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Database className="h-4 w-4 text-primary" />
                 <span className="text-sm font-semibold">{tr("System Health & Database Metrics")}</span>
                 <Badge tone="emerald">{sysHealth.database.toUpperCase()}</Badge>
+                <Badge tone={sysHealth.worker_active ? "emerald" : "amber"}>
+                  {sysHealth.worker_active ? `WORKER ACTIVE (${sysHealth.worker_interval_seconds || 300}s)` : "WORKER ON-DEMAND"}
+                </Badge>
               </div>
               {can("settings", "manage") && (
                 <Button size="sm" variant="secondary" onClick={() => downloadFile("/system/backup/export", "gms-backup-snapshot.json")}>
@@ -729,10 +763,10 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Document Type</th>
-                  <th className="py-2 px-2">Year</th>
-                  <th className="py-2 px-2">Last Sequence #</th>
-                  {can("settings", "manage") && <th className="py-2 px-2">Update</th>}
+                  <Th sortKey="doc_type" pager={seqsPager} className="py-2 px-2">Document Type</Th>
+                  <Th sortKey="year" pager={seqsPager} className="py-2 px-2">Year</Th>
+                  <Th sortKey="last_number" pager={seqsPager} className="py-2 px-2">Last Sequence #</Th>
+                  {can("settings", "manage") && <Th className="py-2 px-2">Update</Th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -794,10 +828,10 @@ export default function SettingsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border uppercase text-muted-foreground">
-                  <th className="py-2 px-2">Job</th>
-                  <th className="py-2 px-2">Status</th>
-                  <th className="py-2 px-2">Summary</th>
-                  <th className="py-2 px-2">Ran At</th>
+                  <Th sortKey="job_name" pager={jobsPager} className="py-2 px-2">Job</Th>
+                  <Th sortKey="status" pager={jobsPager} className="py-2 px-2">Status</Th>
+                  <Th sortKey="summary" pager={jobsPager} className="py-2 px-2">Summary</Th>
+                  <Th sortKey="ran_at" pager={jobsPager} className="py-2 px-2">Ran At</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -895,11 +929,11 @@ export default function SettingsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border uppercase text-muted-foreground">
-                <th className="py-2.5 px-2">Timestamp</th>
-                <th className="py-2.5 px-2">Role</th>
-                <th className="py-2.5 px-2">Action</th>
-                <th className="py-2.5 px-2">Entity</th>
-                <th className="py-2.5 px-2">Reason</th>
+                <Th sortKey="created_at" pager={auditsPager} className="py-2.5 px-2">Timestamp</Th>
+                <Th sortKey="role_code" pager={auditsPager} className="py-2.5 px-2">Role</Th>
+                <Th sortKey="action" pager={auditsPager} className="py-2.5 px-2">Action</Th>
+                <Th sortKey="entity_type" pager={auditsPager} className="py-2.5 px-2">Entity</Th>
+                <Th sortKey="reason" pager={auditsPager} className="py-2.5 px-2">Reason</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -924,6 +958,143 @@ export default function SettingsPage() {
           />
         </Card>
       )}
+
+      {tab === "tenants" && isPlatformAdmin && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Card className="p-4">
+              <div className="text-xs text-muted-foreground">Active Platform Tenants</div>
+              <div className="mt-1 text-2xl font-bold">{tenants.filter((x) => x.status === "ACTIVE").length} / {tenants.length}</div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs text-muted-foreground">Provisioned Branches Quota</div>
+              <div className="mt-1 text-2xl font-bold">{branches.length} / {tenants.reduce((acc, x) => acc + x.max_branches, 0)}</div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs text-muted-foreground">Provisioned Users Quota</div>
+              <div className="mt-1 text-2xl font-bold">{users.length} / {tenants.reduce((acc, x) => acc + x.max_users, 0)}</div>
+            </Card>
+          </div>
+          <Card className="p-4 overflow-x-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">{tr("Platform Tenants")}</h3>
+                <p className="text-xs text-muted-foreground">Multi-tenant provisioning, subscription plan limits & suspension controls (FR-147 / UI-ADM-05)</p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => { setErr(""); setTenantOpen(true); }}>
+                <Plus className="h-3.5 w-3.5" /> {tr("Provision Tenant")}
+              </Button>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border uppercase text-muted-foreground">
+                  <Th sortKey="tenant_code" pager={tenantsPager} className="py-2.5 px-2">Tenant Code</Th>
+                  <Th sortKey="name" pager={tenantsPager} className="py-2.5 px-2">Organization</Th>
+                  <Th sortKey="plan_tier" pager={tenantsPager} className="py-2.5 px-2">{tr("Plan")}</Th>
+                  <Th sortKey="max_branches" pager={tenantsPager} className="py-2.5 px-2">Quotas (Branches / Users)</Th>
+                  <Th sortKey="domain" pager={tenantsPager} className="py-2.5 px-2">Domain / Contact</Th>
+                  <Th sortKey="status" pager={tenantsPager} className="py-2.5 px-2">{tr("Status")}</Th>
+                  <Th align="right" className="py-2.5 px-2">{tr("Actions")}</Th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {tenantsPager.pagedItems.map((tn) => (
+                  <tr key={tn.id}>
+                    <td className="py-2.5 px-2 font-mono font-bold text-primary">{tn.tenant_code}</td>
+                    <td className="py-2.5 px-2 font-medium">{tn.name}</td>
+                    <td className="py-2.5 px-2"><Badge tone="indigo">{tn.plan_tier}</Badge></td>
+                    <td className="py-2.5 px-2 font-mono">{tn.active_branches}/{tn.max_branches} branches · {tn.active_users}/{tn.max_users} users</td>
+                    <td className="py-2.5 px-2 text-muted-foreground">
+                      <div>{tn.domain || "-"}</div>
+                      <div className="text-[11px]">{tn.contact_email || "-"}</div>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <Badge tone={tn.status === "ACTIVE" ? "emerald" : tn.status === "TRIAL" ? "amber" : "rose"}>{tn.status}</Badge>
+                    </td>
+                    <td className="py-2.5 px-2 text-right space-x-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const nextPlan = tn.plan_tier === "STARTER" ? "PRO" : tn.plan_tier === "PRO" ? "ENTERPRISE" : "STARTER";
+                          await apiFetch(`/tenants/${tn.id}`, { method: "PATCH", body: JSON.stringify({ plan_tier: nextPlan }) });
+                          await load();
+                        }}
+                      >
+                        Cycle Plan
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          const nextStatus = tn.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+                          await apiFetch(`/tenants/${tn.id}`, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
+                          await load();
+                        }}
+                      >
+                        <Power className="h-3.5 w-3.5" /> {tn.status === "ACTIVE" ? "Suspend" : "Activate"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <PaginationBar page={tenantsPager.page} totalPages={tenantsPager.totalPages} totalItems={tenantsPager.totalItems} pageSize={tenantsPager.pageSize} onPageChange={tenantsPager.setPage} onPageSizeChange={tenantsPager.setPageSize} />
+          </Card>
+        </div>
+      )}
+
+      <Modal open={tenantOpen} onClose={() => setTenantOpen(false)} title={tr("Provision Tenant")}>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setErr("");
+            try {
+              await apiFetch("/tenants", {
+                method: "POST",
+                body: JSON.stringify({
+                  tenant_code: tenantForm.tenant_code,
+                  name: tenantForm.name,
+                  plan_tier: tenantForm.plan_tier,
+                  max_branches: Number(tenantForm.max_branches),
+                  max_users: Number(tenantForm.max_users),
+                  contact_email: tenantForm.contact_email || undefined,
+                  domain: tenantForm.domain || undefined,
+                }),
+              });
+              setTenantOpen(false);
+              setTenantForm({ tenant_code: "", name: "", plan_tier: "PRO", max_branches: "5", max_users: "50", contact_email: "", domain: "" });
+              await load();
+            } catch (ex: unknown) {
+              setErr(ex instanceof Error ? ex.message : "Failed to create tenant");
+            }
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="Code (e.g. TNT-KHM01)*" value={tenantForm.tenant_code} onChange={(e) => setTenantForm({ ...tenantForm, tenant_code: e.target.value.toUpperCase() })} required />
+            <Select value={tenantForm.plan_tier} onChange={(e) => setTenantForm({ ...tenantForm, plan_tier: e.target.value })}>
+              <option value="STARTER">STARTER</option>
+              <option value="PRO">PRO</option>
+              <option value="ENTERPRISE">ENTERPRISE</option>
+            </Select>
+          </div>
+          <Input placeholder="Tenant / Garage Group Name*" value={tenantForm.name} onChange={(e) => setTenantForm({ ...tenantForm, name: e.target.value })} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Input type="number" min="1" placeholder="Max Branches" value={tenantForm.max_branches} onChange={(e) => setTenantForm({ ...tenantForm, max_branches: e.target.value })} required />
+            <Input type="number" min="1" placeholder="Max Users" value={tenantForm.max_users} onChange={(e) => setTenantForm({ ...tenantForm, max_users: e.target.value })} required />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Input type="email" placeholder="Contact Email" value={tenantForm.contact_email} onChange={(e) => setTenantForm({ ...tenantForm, contact_email: e.target.value })} />
+            <Input placeholder="Custom Domain (e.g. srauto.gms.kh)" value={tenantForm.domain} onChange={(e) => setTenantForm({ ...tenantForm, domain: e.target.value })} />
+          </div>
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setTenantOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Provision Tenant")}</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={userOpen} onClose={() => setUserOpen(false)} title={tr("Create User")}>
         <form onSubmit={handleCreateUser} className="space-y-3">

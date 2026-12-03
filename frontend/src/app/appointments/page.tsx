@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Calendar as CalIcon, List, CheckCircle, XCircle, BellRing, Check } from "lucide-react";
+import { Plus, Calendar as CalIcon, List, CheckCircle, XCircle, BellRing, Check, Grid3X3 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface AppointmentRow {
   id: string;
@@ -43,7 +43,8 @@ export default function AppointmentsPage() {
   const [rows, setRows] = useState<AppointmentRow[]>([]);
   const pager = usePagination(rows);
   const [vehicles, setVehicles] = useState<VehicleOpt[]>([]);
-  const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
+  const [viewMode, setViewMode] = useState<"list" | "calendar" | "timegrid">("list");
+  const [gridDate, setGridDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [statusFilter, setStatusFilter] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<SlotSuggestion[]>([]);
@@ -149,12 +150,15 @@ export default function AppointmentsPage() {
         title={t.nav.appointments}
         subtitle="Service advisor bay calendar, conflict prevention & 1-click check-in"
         action={
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant={viewMode === "list" ? "primary" : "outline"} onClick={() => setViewMode("list")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant={viewMode === "list" ? "primary" : "outline"} tooltip={tr("Tabular appointment list")} onClick={() => setViewMode("list")}>
               <List className="h-3.5 w-3.5" /> {tr("List")}
             </Button>
-            <Button size="sm" variant={viewMode === "calendar" ? "primary" : "outline"} onClick={() => setViewMode("calendar")}>
+            <Button size="sm" variant={viewMode === "calendar" ? "primary" : "outline"} tooltip={tr("Drag-and-drop by service bay")} onClick={() => setViewMode("calendar")}>
               <CalIcon className="h-3.5 w-3.5" /> {tr("Bay Board")}
+            </Button>
+            <Button size="sm" variant={viewMode === "timegrid" ? "primary" : "outline"} tooltip={tr("Hourly bay schedule (08:00–18:00)")} onClick={() => setViewMode("timegrid")}>
+              <Grid3X3 className="h-3.5 w-3.5" /> {tr("Time Grid")}
             </Button>
             {can("appointments", "create") && (
               <Button variant="secondary" onClick={() => { setErr(""); setSuggestions([]); setCreateOpen(true); }}>
@@ -166,18 +170,106 @@ export default function AppointmentsPage() {
       />
 
       {infoMsg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700">{infoMsg}</div>}
+      {err && !createOpen && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">{err}</div>}
 
       <Card className="p-4">
-        <div className="mb-4 flex items-center gap-3">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
           <Select className="w-52" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">{tr("All Statuses")}</option>
             {["SCHEDULED", "CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED"].map((s) => (
               <option key={s} value={s}>{tr(s)}</option>
             ))}
           </Select>
+          {viewMode === "timegrid" && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">{tr("Workshop Date")}:</span>
+              <Input type="date" className="w-40" value={gridDate} onChange={(e) => setGridDate(e.target.value)} />
+            </div>
+          )}
         </div>
 
-        {viewMode === "calendar" ? (
+        {viewMode === "timegrid" ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                  <th className="w-20 p-2 text-left font-semibold">{tr("Hour")}</th>
+                  {["BAY-01", "BAY-02", "BAY-03", "BAY-04", "BAY-05", "BAY-06"].map((bay) => (
+                    <th key={bay} className="p-2 text-center font-mono font-bold text-primary">{bay}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {[8, 9, 10, 11, 12, 13, 14, 15, 16, 17].map((hr) => {
+                  const slotLabel = `${String(hr).padStart(2, "0")}:00`;
+                  return (
+                    <tr key={hr} className="hover:bg-muted/20">
+                      <td className="p-2 font-mono font-semibold text-muted-foreground">{slotLabel}</td>
+                      {["BAY-01", "BAY-02", "BAY-03", "BAY-04", "BAY-05", "BAY-06"].map((bay) => {
+                        const cellRows = rows.filter((a) => {
+                          if ((a.bay_number || "BAY-01") !== bay) return false;
+                          const st = new Date(a.scheduled_start);
+                          const stDate = `${st.getFullYear()}-${String(st.getMonth() + 1).padStart(2, "0")}-${String(st.getDate()).padStart(2, "0")}`;
+                          return stDate === gridDate && st.getHours() === hr;
+                        });
+                        return (
+                          <td
+                            key={bay}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={async () => {
+                              if (!draggedId || !can("appointments", "update")) return;
+                              const apt = rows.find((x) => x.id === draggedId);
+                              setDraggedId(null);
+                              if (!apt) return;
+                              setErr("");
+                              const oldStart = new Date(apt.scheduled_start).getTime();
+                              const oldEnd = new Date(apt.scheduled_end).getTime();
+                              const durMs = oldEnd > oldStart ? oldEnd - oldStart : 3600 * 1000;
+                              const [yy, mm, dd] = gridDate.split("-").map(Number);
+                              const nextStart = new Date(yy, (mm || 1) - 1, dd || 1, hr, 0, 0, 0);
+                              const nextEnd = new Date(nextStart.getTime() + durMs);
+                              try {
+                                await apiFetch(`/appointments/${apt.id}`, {
+                                  method: "PATCH",
+                                  body: JSON.stringify({
+                                    bay_number: bay,
+                                    scheduled_start: nextStart.toISOString(),
+                                    scheduled_end: nextEnd.toISOString(),
+                                  }),
+                                });
+                                setInfoMsg(`Rescheduled ${apt.appointment_no} → ${bay} @ ${gridDate} ${slotLabel}`);
+                                setTimeout(() => setInfoMsg(""), 3000);
+                                await load();
+                              } catch (ex: unknown) {
+                                setErr(ex instanceof Error ? ex.message : "Slot conflict on reschedule");
+                              }
+                            }}
+                            className="align-top border-l border-border/60 p-1.5 min-h-[54px] bg-card/40 hover:bg-accent/30 transition-colors"
+                          >
+                            {cellRows.map((a) => (
+                              <div
+                                key={a.id}
+                                draggable={can("appointments", "update")}
+                                onDragStart={() => setDraggedId(a.id)}
+                                className="mb-1 rounded-md border border-blue-200 bg-blue-50/90 p-1.5 text-[11px] text-slate-900 cursor-grab active:cursor-grabbing dark:border-blue-800 dark:bg-blue-950/60 dark:text-slate-100"
+                              >
+                                <div className="flex items-center justify-between gap-1 font-mono font-bold">
+                                  <span>{a.license_plate}</span>
+                                  <span className="text-[9px] opacity-75">{a.appointment_no}</span>
+                                </div>
+                                <div className="truncate text-[10px] opacity-80">{a.customer_name}</div>
+                              </div>
+                            ))}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : viewMode === "calendar" ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {["BAY-01", "BAY-02", "BAY-03", "BAY-04", "BAY-05", "BAY-06"].map((bay) => {
               const bayRows = rows.filter((a) => (a.bay_number || "BAY-01") === bay);
@@ -230,13 +322,13 @@ export default function AppointmentsPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Apt #")}</th>
-                  <th className="py-3 px-2">{tr("Scheduled Time")}</th>
-                  <th className="py-3 px-2">{tr("Vehicle")}</th>
-                  <th className="py-3 px-2">{tr("Customer")}</th>
-                  <th className="py-3 px-2">{tr("Bay")}</th>
-                  <th className="py-3 px-2">{tr("Status")}</th>
-                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                  <Th sortKey="appointment_no" pager={pager}>{tr("Apt #")}</Th>
+                  <Th sortKey="scheduled_start" pager={pager}>{tr("Scheduled Time")}</Th>
+                  <Th sortKey="license_plate" pager={pager}>{tr("Vehicle")}</Th>
+                  <Th sortKey="customer_name" pager={pager}>{tr("Customer")}</Th>
+                  <Th sortKey="bay_number" pager={pager}>{tr("Bay")}</Th>
+                  <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+                  <Th align="right">{tr("Actions")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -259,19 +351,19 @@ export default function AppointmentsPage() {
                               <Check className="h-3.5 w-3.5 text-emerald-600" /> {tr("Confirm")}
                             </Button>
                           )}
-                          <Button size="sm" variant="outline" title={tr("Send Reminder")} onClick={() => handleReminder(a.id)}>
+                          <Button size="sm" variant="outline" tooltip={tr("Send Reminder")} onClick={() => handleReminder(a.id)}>
                             <BellRing className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => handleCheckIn(a.id, "INSPECTION")}>
+                          <Button size="sm" variant="outline" tooltip={tr("Check in & open MPVI sheet")} onClick={() => handleCheckIn(a.id, "INSPECTION")}>
                             <CheckCircle className="h-3.5 w-3.5" /> {tr("Check-In MPVI")}
                           </Button>
-                          <Button size="sm" variant="secondary" onClick={() => handleCheckIn(a.id, "WORK_ORDER")}>
+                          <Button size="sm" variant="secondary" tooltip={tr("Check in directly to Work Order")} onClick={() => handleCheckIn(a.id, "WORK_ORDER")}>
                             {tr("Create WO")}
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => handleNoShow(a.id)}>
+                          <Button size="sm" variant="outline" tooltip={tr("Mark customer as no-show")} onClick={() => handleNoShow(a.id)}>
                             {tr("No Show")}
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleCancel(a.id)}>
+                          <Button size="sm" variant="ghost" tooltip={tr("Cancel Appointment")} onClick={() => handleCancel(a.id)}>
                             <XCircle className="h-3.5 w-3.5 text-rose-600" />
                           </Button>
                         </>

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, FileDown, CheckCircle2, RotateCcw } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, Tooltip, usePagination } from "@/components/ui";
 
 interface InspectionRow {
   id: string;
@@ -32,7 +32,7 @@ interface InsTemplateOpt {
   id: string;
   code: string;
   name_en: string;
-  sections: string[];
+  sections: (string | { key?: string; label_en?: string })[];
   is_default: boolean;
 }
 
@@ -85,8 +85,11 @@ export default function InspectionsPage() {
   const applyTemplate = (tplId: string) => {
     setSelectedTplId(tplId);
     const tpl = templates.find((x) => x.id === tplId);
-    const secs = tpl && tpl.sections.length > 0 ? tpl.sections : CHECKPOINTS;
-    setChecklist(Object.fromEntries(secs.map((s) => [s.toLowerCase().replace(/\s+/g, "_"), "PASS"])));
+    const secs =
+      tpl && tpl.sections.length > 0
+        ? tpl.sections.map((s) => (typeof s === "string" ? s : s.key || s.label_en || "checkpoint").toLowerCase().replace(/\s+/g, "_"))
+        : CHECKPOINTS;
+    setChecklist(Object.fromEntries(secs.map((s) => [s, "PASS"])));
   };
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -150,13 +153,13 @@ export default function InspectionsPage() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-              <th className="py-3 px-2">{tr("Inspection #")}</th>
-              <th className="py-3 px-2">{tr("Vehicle")}</th>
-              <th className="py-3 px-2">{tr("Customer")}</th>
-              <th className="py-3 px-2">{tr("Odometer / Fuel")}</th>
-              <th className="py-3 px-2">{tr("MPVI Summary")}</th>
-              <th className="py-3 px-2">{tr("Sign-Off")}</th>
-              <th className="py-3 px-2 text-right">{tr("PDF")}</th>
+              <Th sortKey="inspection_no" pager={pager}>{tr("Inspection #")}</Th>
+              <Th sortKey="license_plate" pager={pager}>{tr("Vehicle")}</Th>
+              <Th sortKey="customer_name" pager={pager}>{tr("Customer")}</Th>
+              <Th sortKey="odometer_km" pager={pager}>{tr("Odometer / Fuel")}</Th>
+              <Th sortKey="counts.fail" pager={pager}>{tr("MPVI Summary")}</Th>
+              <Th sortKey="customer_approved" pager={pager}>{tr("Sign-Off")}</Th>
+              <Th align="right">{tr("PDF")}</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -191,13 +194,14 @@ export default function InspectionsPage() {
                   )}
                 </td>
                 <td className="py-3 px-2 text-right space-x-1">
-                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/inspections/${ins.id}/pdf`, `${ins.inspection_no}.pdf`)}>
+                  <Button size="sm" variant="outline" tooltip={tr("Download A4 Inspection Report (PDF)")} onClick={() => downloadFile(`/inspections/${ins.id}/pdf`, `${ins.inspection_no}.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> A4 PDF
                   </Button>
                   {can("work_orders", "create") && (
                     <Button
                       size="sm"
                       variant="secondary"
+                      tooltip={tr("Convert findings to Draft Work Order")}
                       onClick={async () => {
                         const res = await apiFetch<{ wo_number: string }>(`/inspections/${ins.id}/convert-to-wo`, { method: "POST" });
                         alert(`Draft Work Order ${res.wo_number} created from ${ins.inspection_no}`);
@@ -271,14 +275,14 @@ export default function InspectionsPage() {
                       key={grade}
                       type="button"
                       onClick={() => setChecklist({ ...checklist, [cp]: grade })}
-                      className={`rounded px-2 py-1 text-[11px] font-bold ${
+                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         checklist[cp] === grade
                           ? grade === "PASS"
-                            ? "bg-emerald-600 text-white"
+                            ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                             : grade === "ATTENTION"
-                            ? "bg-amber-500 text-white"
-                            : "bg-rose-600 text-white"
-                          : "bg-slate-100 text-muted-foreground"
+                            ? "border-amber-500 bg-amber-500 text-white shadow-sm"
+                            : "border-rose-600 bg-rose-600 text-white shadow-sm"
+                          : "border-input bg-secondary text-secondary-foreground hover:bg-accent"
                       }`}
                     >
                       {grade}
@@ -308,24 +312,26 @@ export default function InspectionsPage() {
               <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Condition Photo URL")}</label>
               <div className="flex gap-1.5">
                 <Input value={form.photo_url} onChange={(e) => setForm({ ...form, photo_url: e.target.value })} placeholder="https://..." />
-                <label className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-accent">
-                  {tr("Upload Photo")}
-                  <input
-                    type="file"
-                    accept="image/*,.pdf"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const fd = new FormData();
-                      fd.append("file", f);
-                      fd.append("entity_type", "INSPECTION");
-                      fd.append("entity_id", form.vehicle_id || "DRAFT");
-                      const uploaded = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
-                      setForm((prev) => ({ ...prev, photo_url: uploaded.url }));
-                    }}
-                  />
-                </label>
+                <Tooltip content={tr("Upload vehicle condition photo or PDF")} side="top">
+                  <label className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-lg border border-input bg-secondary px-3 text-xs font-medium text-secondary-foreground shadow-sm hover:bg-accent">
+                    {tr("Upload Photo")}
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const fd = new FormData();
+                        fd.append("file", f);
+                        fd.append("entity_type", "INSPECTION");
+                        fd.append("entity_id", form.vehicle_id || "DRAFT");
+                        const uploaded = await apiFetch<{ url: string }>("/attachments", { method: "POST", body: fd });
+                        setForm((prev) => ({ ...prev, photo_url: uploaded.url }));
+                      }}
+                    />
+                  </label>
+                </Tooltip>
               </div>
             </div>
           </div>
@@ -333,7 +339,7 @@ export default function InspectionsPage() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-muted-foreground">{tr("Customer Signature (Touch / Mouse)")}</span>
-              <Button type="button" size="sm" variant="ghost" onClick={clearSignature}>
+              <Button type="button" size="sm" variant="ghost" tooltip={tr("Reset customer signature canvas")} onClick={clearSignature}>
                 <RotateCcw className="h-3 w-3" /> {tr("Clear Signature")}
               </Button>
             </div>

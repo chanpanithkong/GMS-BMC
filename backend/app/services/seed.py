@@ -105,6 +105,23 @@ async def ensure_srs_v1_catalogs_and_permissions(db: AsyncSession) -> None:
         if pt.warranty_days == 0 and pt.category in ("Brakes", "Electrical", "Engine", "Tires"):
             pt.warranty_days = 180
 
+    # 6. Default Platform Tenant (FR-147 / UI-ADM-05)
+    if (await db.execute(select(Tenant).limit(1))).scalar_one_or_none() is None:
+        s = (await db.execute(select(SystemSetting).limit(1))).scalar_one_or_none()
+        db.add(
+            Tenant(
+                tenant_code="TNT-ICTBMC",
+                name=s.garage_name_en if s else "ICT BMC Auto Care Group",
+                plan_tier="ENTERPRISE",
+                status="ACTIVE",
+                max_branches=10,
+                max_users=100,
+                contact_email=s.email if s else "admin@ictbmc-gms.com",
+                domain="gms.ictbmc.com",
+                notes="Primary flagship platform tenant",
+            )
+        )
+
     await db.commit()
 
 

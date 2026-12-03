@@ -5,7 +5,7 @@ import { Plus, FileDown, CheckCircle2, Wrench, RefreshCw, XCircle } from "lucide
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface QuotationItemRow {
   item_type: string;
@@ -159,12 +159,12 @@ export default function QuotationsPage() {
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-              <th className="py-3 px-2">{tr("Quote #")}</th>
-              <th className="py-3 px-2">{tr("Customer / Vehicle")}</th>
-              <th className="py-3 px-2">{tr("Total (USD)")}</th>
-              <th className="py-3 px-2">{tr("Total (KHR)")}</th>
-              <th className="py-3 px-2">{tr("Status")}</th>
-              <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+              <Th sortKey="quotation_no" pager={pager}>{tr("Quote #")}</Th>
+              <Th sortKey="customer_name" pager={pager}>{tr("Customer / Vehicle")}</Th>
+              <Th sortKey="grand_total_usd" pager={pager}>{tr("Total (USD)")}</Th>
+              <Th sortKey="grand_total_khr" pager={pager}>{tr("Total (KHR)")}</Th>
+              <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+              <Th align="right">{tr("Actions")}</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -182,7 +182,7 @@ export default function QuotationsPage() {
                 <td className="py-3 px-2 font-medium text-emerald-700">{formatKHRDirect(q.grand_total_khr)}</td>
                 <td className="py-3 px-2"><Badge tone={statusTone(q.status)}>{q.status}</Badge></td>
                 <td className="py-3 px-2 text-right space-x-1.5">
-                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/quotations/${q.id}/pdf`, `${q.quotation_no}.pdf`)}>
+                  <Button size="sm" variant="outline" tooltip={tr("Download Quotation PDF")} onClick={() => downloadFile(`/quotations/${q.id}/pdf`, `${q.quotation_no}.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> PDF
                   </Button>
                   {q.status === "SENT" && can("quotations", "update") && (
@@ -190,10 +190,10 @@ export default function QuotationsPage() {
                       <Button size="sm" variant="secondary" onClick={() => approveQuote(q.id)}>
                         <CheckCircle2 className="h-3.5 w-3.5" /> {tr("Approve")}
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => reviseQuote(q)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Create Revised Revision")} onClick={() => reviseQuote(q)}>
                         <RefreshCw className="h-3.5 w-3.5" /> {tr("Revise")}
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => rejectQuote(q.id)}>
+                      <Button size="sm" variant="ghost" tooltip={tr("Reject Quotation")} onClick={() => rejectQuote(q.id)}>
                         <XCircle className="h-3.5 w-3.5 text-rose-600" />
                       </Button>
                     </>

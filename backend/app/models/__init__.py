@@ -73,6 +73,7 @@ __all__ = [
     "TaxCode",
     "Attachment",
     "BackgroundJobRun",
+    "Tenant",
     "Customer",
     "Vehicle",
     "VehicleMake",

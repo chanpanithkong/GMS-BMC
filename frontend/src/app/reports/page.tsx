@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { FileDown, FileSpreadsheet } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile } from "@/lib/api";
-import { Badge, Button, Card, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, PageHeader, PaginationBar, Th, usePagination } from "@/components/ui";
 
 interface ReportCatalogItem {
   slug: string;
@@ -74,11 +74,11 @@ export default function ReportsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/40 font-semibold uppercase text-muted-foreground">
-                  <th className="py-2 px-3">Date</th>
-                  <th className="py-2 px-3">Source</th>
-                  <th className="py-2 px-3">Account</th>
-                  <th className="py-2 px-3 text-right">Debit ($)</th>
-                  <th className="py-2 px-3 text-right">Credit ($)</th>
+                  <Th sortKey="date" pager={jPager} className="py-2 px-3">Date</Th>
+                  <Th sortKey="source" pager={jPager} className="py-2 px-3">Source</Th>
+                  <Th sortKey="account" pager={jPager} className="py-2 px-3">Account</Th>
+                  <Th sortKey="debit" pager={jPager} align="right" className="py-2 px-3">Debit ($)</Th>
+                  <Th sortKey="credit" pager={jPager} align="right" className="py-2 px-3">Credit ($)</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -105,7 +105,7 @@ export default function ReportsPage() {
             onClick={() => setSelectedSlug(rpt.slug)}
             className={`rounded-xl border p-3.5 text-left transition ${
               selectedSlug === rpt.slug
-                ? "border-blue-600 bg-blue-50/70 shadow-xs"
+                ? "border-primary bg-accent shadow-sm"
                 : "border-border bg-card hover:bg-muted/40"
             }`}
           >
@@ -138,8 +138,8 @@ export default function ReportsPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/40 font-semibold uppercase text-muted-foreground">
-                  {preview.headers.map((h) => (
-                    <th key={h} className="py-2.5 px-3">{h}</th>
+                  {preview.headers.map((h, hIdx) => (
+                    <Th key={h} sortKey={String(hIdx)} pager={reportPager} className="py-2.5 px-3">{h}</Th>
                   ))}
                 </tr>
               </thead>

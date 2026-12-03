@@ -5,7 +5,7 @@ import { ShieldCheck, FileDown, Search, Plus, Ban, CheckCircle, XCircle, Wrench,
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface WarrantyRow {
   id: string;
@@ -241,13 +241,13 @@ export default function WarrantyPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Warranty #")}</th>
-                  <th className="py-3 px-2">{tr("Vehicle / Customer")}</th>
-                  <th className="py-3 px-2">{tr("Coverage")}</th>
-                  <th className="py-3 px-2">{tr("Valid Dates")}</th>
-                  <th className="py-3 px-2">{tr("Mileage Cap")}</th>
-                  <th className="py-3 px-2">{tr("Status")}</th>
-                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                  <Th sortKey="warranty_no" pager={wPager}>{tr("Warranty #")}</Th>
+                  <Th sortKey="license_plate" pager={wPager}>{tr("Vehicle / Customer")}</Th>
+                  <Th sortKey="coverage_type" pager={wPager}>{tr("Coverage")}</Th>
+                  <Th sortKey="end_date" pager={wPager}>{tr("Valid Dates")}</Th>
+                  <Th sortKey="max_odometer_km" pager={wPager}>{tr("Mileage Cap")}</Th>
+                  <Th sortKey="status" pager={wPager}>{tr("Status")}</Th>
+                  <Th align="right">{tr("Actions")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -266,13 +266,14 @@ export default function WarrantyPage() {
                     <td className="py-3 px-2 text-xs font-mono">{w.max_odometer_km.toLocaleString()} km</td>
                     <td className="py-3 px-2"><Badge tone={statusTone(w.status)}>{w.status}</Badge></td>
                     <td className="py-3 px-2 text-right space-x-1">
-                      <Button size="sm" variant="outline" onClick={() => downloadFile(`/warranties/${w.id}/pdf`, `${w.warranty_no}.pdf`)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Download Warranty Certificate PDF")} onClick={() => downloadFile(`/warranties/${w.id}/pdf`, `${w.warranty_no}.pdf`)}>
                         <FileDown className="h-3.5 w-3.5" /> PDF
                       </Button>
                       {w.status === "ACTIVE" && can("warranty", "create") && (
                         <Button
                           size="sm"
                           variant="secondary"
+                          tooltip={tr("Submit Warranty Claim")}
                           onClick={() => {
                             setClaimTarget(w);
                             setClaimForm({ mileage_at_claim: String(w.start_odometer_km + 500), issue_description: "", supplier_claim_ref: "", goodwill_override: false });
@@ -283,7 +284,7 @@ export default function WarrantyPage() {
                         </Button>
                       )}
                       {w.status === "ACTIVE" && can("warranty", "cancel") && (
-                        <Button size="sm" variant="ghost" onClick={() => handleVoid(w)}>
+                        <Button size="sm" variant="ghost" tooltip={tr("Void Warranty")} onClick={() => handleVoid(w)}>
                           <Ban className="h-3.5 w-3.5 text-rose-600" />
                         </Button>
                       )}
@@ -303,14 +304,14 @@ export default function WarrantyPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("Claim #")}</th>
-                  <th className="py-3 px-2">{tr("Warranty #")}</th>
-                  <th className="py-3 px-2">{tr("Vehicle / Customer")}</th>
-                  <th className="py-3 px-2">{tr("Mileage")}</th>
-                  <th className="py-3 px-2">{tr("Issue")}</th>
-                  <th className="py-3 px-2">{tr("Cost ($)")}</th>
-                  <th className="py-3 px-2">{tr("Status")}</th>
-                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                  <Th sortKey="claim_no" pager={cPager}>{tr("Claim #")}</Th>
+                  <Th sortKey="warranty_no" pager={cPager}>{tr("Warranty #")}</Th>
+                  <Th sortKey="license_plate" pager={cPager}>{tr("Vehicle / Customer")}</Th>
+                  <Th sortKey="mileage_at_claim" pager={cPager}>{tr("Mileage")}</Th>
+                  <Th sortKey="issue_description" pager={cPager}>{tr("Issue")}</Th>
+                  <Th sortKey="cost_usd" pager={cPager}>{tr("Cost ($)")}</Th>
+                  <Th sortKey="status" pager={cPager}>{tr("Status")}</Th>
+                  <Th align="right">{tr("Actions")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -329,10 +330,10 @@ export default function WarrantyPage() {
                     <td className="py-3 px-2 text-right space-x-1">
                       {c.status === "OPEN" && can("warranty", "approve") && (
                         <>
-                          <Button size="sm" variant="secondary" onClick={() => approveClaim(c.id)}>
+                          <Button size="sm" variant="secondary" tooltip={tr("Approve & Spawn $0 Warranty WO")} onClick={() => approveClaim(c.id)}>
                             <CheckCircle className="h-3.5 w-3.5" /> {tr("Approve")}
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => rejectClaim(c.id)}>
+                          <Button size="sm" variant="ghost" tooltip={tr("Reject Claim")} onClick={() => rejectClaim(c.id)}>
                             <XCircle className="h-3.5 w-3.5 text-rose-600" />
                           </Button>
                         </>

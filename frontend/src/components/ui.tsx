@@ -1,13 +1,181 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+export type TooltipSide = "top" | "bottom" | "left" | "right";
+
+export function Tooltip({
+  content,
+  side = "top",
+  delay = 140,
+  className,
+  children,
+}: {
+  content?: React.ReactNode;
+  side?: TooltipSide;
+  delay?: number;
+  className?: string;
+  children: React.ReactElement;
+}) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; visible: boolean }>({
+    top: 0,
+    left: 0,
+    visible: false,
+  });
+  const targetRef = useRef<HTMLElement | null>(null);
+  const tipRef = useRef<HTMLDivElement | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const hide = useCallback(() => {
+    clearTimer();
+    setOpen(false);
+    setCoords((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  }, [clearTimer]);
+
+  const showSoon = useCallback(
+    (el: HTMLElement) => {
+      targetRef.current = el;
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        setOpen(true);
+      }, delay);
+    },
+    [clearTimer, delay]
+  );
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onScrollOrResize = () => hide();
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [open, hide]);
+
+  useLayoutEffect(() => {
+    if (!open || !targetRef.current || !tipRef.current) return;
+    const rect = targetRef.current.getBoundingClientRect();
+    const tipRect = tipRef.current.getBoundingClientRect();
+    const gap = 8;
+    const pad = 8;
+
+    let placement = side;
+    if (side === "top" && rect.top < tipRect.height + gap + pad) placement = "bottom";
+    else if (side === "bottom" && window.innerHeight - rect.bottom < tipRect.height + gap + pad) placement = "top";
+    else if (side === "left" && rect.left < tipRect.width + gap + pad) placement = "right";
+    else if (side === "right" && window.innerWidth - rect.right < tipRect.width + gap + pad) placement = "left";
+
+    let top = 0;
+    let left = 0;
+    if (placement === "top" || placement === "bottom") {
+      top = placement === "top" ? rect.top - tipRect.height - gap : rect.bottom + gap;
+      left = rect.left + rect.width / 2 - tipRect.width / 2;
+      left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+      top = Math.max(pad, Math.min(top, window.innerHeight - tipRect.height - pad));
+    } else {
+      left = placement === "left" ? rect.left - tipRect.width - gap : rect.right + gap;
+      top = rect.top + rect.height / 2 - tipRect.height / 2;
+      top = Math.max(pad, Math.min(top, window.innerHeight - tipRect.height - pad));
+      left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+    }
+
+    setCoords({ top, left, visible: true });
+  }, [open, side, content]);
+
+  if (content === undefined || content === null || content === "") {
+    return children;
+  }
+
+  const childProps = (children.props ?? {}) as Record<string, unknown>;
+  const isDisabled = Boolean(childProps.disabled);
+
+  const handlers = {
+    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
+      showSoon(e.currentTarget);
+      if (typeof childProps.onMouseEnter === "function") (childProps.onMouseEnter as (ev: React.MouseEvent<HTMLElement>) => void)(e);
+    },
+    onMouseLeave: (e: React.MouseEvent<HTMLElement>) => {
+      hide();
+      if (typeof childProps.onMouseLeave === "function") (childProps.onMouseLeave as (ev: React.MouseEvent<HTMLElement>) => void)(e);
+    },
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      targetRef.current = e.currentTarget;
+      clearTimer();
+      setOpen(true);
+      if (typeof childProps.onFocus === "function") (childProps.onFocus as (ev: React.FocusEvent<HTMLElement>) => void)(e);
+    },
+    onBlur: (e: React.FocusEvent<HTMLElement>) => {
+      hide();
+      if (typeof childProps.onBlur === "function") (childProps.onBlur as (ev: React.FocusEvent<HTMLElement>) => void)(e);
+    },
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      hide();
+      if (typeof childProps.onPointerDown === "function") (childProps.onPointerDown as (ev: React.PointerEvent<HTMLElement>) => void)(e);
+    },
+  };
+
+  const trigger = isDisabled ? (
+    <span
+      className={cn(
+        "inline-flex shrink-0",
+        typeof childProps.className === "string" && childProps.className.includes("w-full") && "w-full"
+      )}
+      onMouseEnter={(e) => showSoon(e.currentTarget)}
+      onMouseLeave={hide}
+      onPointerDown={hide}
+    >
+      {children}
+    </span>
+  ) : (
+    React.cloneElement(children, handlers as Partial<unknown>)
+  );
+
+  const portal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={tipRef}
+            role="tooltip"
+            style={{ top: coords.top, left: coords.left }}
+            className={cn(
+              "pointer-events-none fixed z-[100] max-w-xs rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-white shadow-lg transition-opacity duration-100 dark:border-border dark:bg-popover dark:text-popover-foreground khmer-safe",
+              coords.visible ? "opacity-100" : "opacity-0",
+              className
+            )}
+          >
+            {content}
+          </div>,
+          document.body
+        )
+      : null;
+
+  return (
+    <>
+      {trigger}
+      {portal}
+    </>
+  );
 }
 
 export function Card({
@@ -112,24 +280,31 @@ export function Button({
   variant = "primary",
   size = "md",
   className,
+  tooltip,
+  tooltipSide = "top",
+  title,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "outline" | "danger" | "ghost";
   size?: "sm" | "md" | "lg";
+  tooltip?: React.ReactNode;
+  tooltipSide?: TooltipSide;
 }) {
   const variants = {
-    primary: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-    secondary: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-    outline: "border border-input bg-card text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground",
-    danger: "bg-destructive text-white shadow-xs hover:bg-destructive/90",
-    ghost: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+    primary: "border border-primary bg-primary text-primary-foreground shadow-sm hover:bg-primary/90",
+    secondary: "border border-primary bg-primary text-primary-foreground shadow-sm hover:bg-primary/90",
+    outline: "border border-input bg-background text-foreground shadow-sm hover:bg-accent hover:text-accent-foreground hover:border-primary/40",
+    danger: "border border-destructive bg-destructive text-white shadow-sm hover:bg-destructive/90",
+    ghost: "border border-border bg-secondary text-secondary-foreground shadow-sm hover:bg-accent hover:text-accent-foreground hover:border-primary/30",
   };
   const sizes = {
     sm: "h-8 px-3 text-xs",
     md: "h-9 px-3.5 text-sm",
     lg: "min-h-[48px] px-5 text-sm",
   };
-  return (
+  const tipContent = tooltip ?? title;
+  const resolvedAriaLabel = props["aria-label"] ?? (typeof tipContent === "string" ? tipContent : undefined);
+  const btn = (
     <button
       className={cn(
         "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg font-medium transition-all active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50",
@@ -137,8 +312,15 @@ export function Button({
         sizes[size],
         className
       )}
+      aria-label={resolvedAriaLabel}
       {...props}
     />
+  );
+  if (!tipContent) return btn;
+  return (
+    <Tooltip content={tipContent} side={tooltipSide}>
+      {btn}
+    </Tooltip>
   );
 }
 
@@ -147,7 +329,7 @@ export function Input({ className, ...props }: React.ComponentProps<"input">) {
     <input
       data-slot="input"
       className={cn(
-        "flex h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20 focus-visible:outline-none disabled:opacity-50",
+        "flex h-9 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-1.5 text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:opacity-50",
         className
       )}
       {...props}
@@ -157,16 +339,16 @@ export function Input({ className, ...props }: React.ComponentProps<"input">) {
 
 export function Select({ className, children, ...props }: React.ComponentProps<"select">) {
   return (
-    <select
-      data-slot="select"
-      className={cn(
-        "flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground shadow-xs transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20 focus-visible:outline-none disabled:opacity-50",
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </select>
+    <div className={cn("relative w-full", className)}>
+      <select
+        data-slot="select"
+        className="block h-9 w-full cursor-pointer appearance-none rounded-lg border border-input bg-card pl-3 pr-8 text-sm text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:opacity-50"
+        {...props}
+      >
+        {children}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    </div>
   );
 }
 
@@ -184,11 +366,11 @@ export function Badge({
   const { tr } = useAuth();
   const tones = {
     slate: "bg-secondary text-secondary-foreground border-border",
-    blue: "bg-info-soft text-info border-info/20",
-    indigo: "bg-accent text-accent-foreground border-primary/20",
-    emerald: "bg-success-soft text-success border-success/20",
-    amber: "bg-warning-soft text-warning border-warning/25",
-    rose: "bg-danger-soft text-danger border-danger/20",
+    blue: "bg-info-soft text-info border-info/25",
+    indigo: "bg-accent text-accent-foreground border-primary/25",
+    emerald: "bg-success-soft text-success border-success/25",
+    amber: "bg-warning-soft text-warning border-warning/30",
+    rose: "bg-danger-soft text-danger border-danger/25",
     gold: "bg-gold/15 text-gold-foreground border-gold/30",
   };
   const dotColors = {
@@ -238,18 +420,30 @@ export function Modal({
   maxWidth?: string;
 }) {
   const { tr } = useAuth();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
-      <div className={cn("w-full rounded-xl border border-border bg-card text-card-foreground shadow-lg max-h-[90vh] flex flex-col overflow-hidden", maxWidth)}>
-        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className={cn("w-full rounded-xl border border-border bg-card text-card-foreground shadow-xl max-h-[90vh] flex flex-col overflow-hidden", maxWidth)}>
+        <div className="flex items-center justify-between border-b border-border bg-muted/50 px-6 py-4">
           <h3 className="text-lg font-semibold khmer-safe">{tr(title)}</h3>
-          <button
-            onClick={onClose}
-            className="grid size-8 place-items-center rounded-md text-muted-foreground opacity-75 transition-opacity hover:bg-muted hover:opacity-100"
-          >
-            ✕
-          </button>
+          <Tooltip content={tr("Close (Esc)")} side="left">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border bg-card text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-4" />
+            </button>
+          </Tooltip>
         </div>
         <div className="overflow-y-auto p-6">{children}</div>
       </div>
@@ -287,10 +481,85 @@ export function PageHeader({
   );
 }
 
+function _readSortVal(item: unknown, path: string): unknown {
+  if (item == null) return null;
+  if (Array.isArray(item)) {
+    const idx = Number(path);
+    return Number.isInteger(idx) ? item[idx] : null;
+  }
+  if (typeof item === "object") {
+    let cur: unknown = item;
+    for (const part of path.split(".")) {
+      if (cur == null || typeof cur !== "object") return null;
+      cur = (cur as Record<string, unknown>)[part];
+    }
+    return cur;
+  }
+  return item;
+}
+
+function _compareSortVals(a: unknown, b: unknown): number {
+  const aEmpty = a === null || a === undefined || a === "";
+  const bEmpty = b === null || b === undefined || b === "";
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
+  const aNum = typeof a === "string" && /^-?\d+(\.\d+)?$/.test(a.trim()) ? Number(a) : NaN;
+  const bNum = typeof b === "string" && /^-?\d+(\.\d+)?$/.test(b.trim()) ? Number(b) : NaN;
+  if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) return aNum - bNum;
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+}
+
+export interface SortPaginationHandle {
+  sortKey: string | null;
+  sortDir: "asc" | "desc";
+  toggleSort: (key: string) => void;
+}
+
 export function usePagination<T>(items: T[], defaultPageSize = 10) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(defaultPageSize);
-  const totalItems = items.length;
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  const toggleSort = useCallback(
+    (key: string) => {
+      setPage(1);
+      if (sortKey === key) {
+        if (sortDir === "asc") {
+          setSortDir("desc");
+        } else {
+          setSortKey(null);
+          setSortDir("asc");
+        }
+      } else {
+        setSortKey(key);
+        setSortDir("asc");
+      }
+    },
+    [sortKey, sortDir]
+  );
+
+  const sortedItems = useMemo(() => {
+    if (!sortKey) return items;
+    const copy = [...items];
+    copy.sort((a, b) => {
+      const av = _readSortVal(a, sortKey);
+      const bv = _readSortVal(b, sortKey);
+      const aEmpty = av === null || av === undefined || av === "";
+      const bEmpty = bv === null || bv === undefined || bv === "";
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      const cmp = _compareSortVals(av, bv);
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return copy;
+  }, [items, sortKey, sortDir]);
+
+  const totalItems = sortedItems.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
 
   useEffect(() => {
@@ -299,10 +568,55 @@ export function usePagination<T>(items: T[], defaultPageSize = 10) {
 
   const pagedItems = useMemo(() => {
     const start = (page - 1) * pageSize;
-    return items.slice(start, start + pageSize);
-  }, [items, page, pageSize]);
+    return sortedItems.slice(start, start + pageSize);
+  }, [sortedItems, page, pageSize]);
 
-  return { page, setPage, pageSize, setPageSize, totalPages, totalItems, pagedItems };
+  return { page, setPage, pageSize, setPageSize, totalPages, totalItems, pagedItems, sortKey, sortDir, toggleSort };
+}
+
+export function Th({
+  sortKey,
+  pager,
+  align = "left",
+  className,
+  children,
+}: {
+  sortKey?: string;
+  pager?: SortPaginationHandle;
+  align?: "left" | "right" | "center";
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { tr } = useAuth();
+  const alignCls = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
+  if (!sortKey || !pager) {
+    return <th className={cn("py-3 px-2", alignCls, className)}>{children}</th>;
+  }
+  const active = pager.sortKey === sortKey;
+  const Icon = active ? (pager.sortDir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+  const tipText = !active
+    ? tr("Click to sort ascending")
+    : pager.sortDir === "asc"
+    ? tr("Sorted ascending — click for descending")
+    : tr("Sorted descending — click to clear sort");
+  return (
+    <th className={cn("py-3 px-2 select-none", alignCls, className)}>
+      <Tooltip content={tipText} side="top">
+        <button
+          type="button"
+          onClick={() => pager.toggleSort(sortKey)}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-foreground",
+            align === "right" && "flex-row-reverse",
+            active && "text-primary font-bold"
+          )}
+        >
+          <span>{children}</span>
+          <Icon className={cn("size-3 shrink-0", active ? "opacity-100" : "opacity-45")} />
+        </button>
+      </Tooltip>
+    </th>
+  );
 }
 
 export function PaginationBar({
@@ -334,44 +648,54 @@ export function PaginationBar({
         {onPageSizeChange && (
           <label className="flex items-center gap-1.5 khmer-safe">
             <span>{tr("Rows")}:</span>
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                onPageSizeChange(Number(e.target.value));
-                onPageChange(1);
-              }}
-              className="h-7 rounded-md border border-input bg-card px-1.5 text-xs text-foreground"
-            >
-              {[10, 25, 50].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            <Tooltip content={tr("Rows per page")} side="top">
+              <div className="relative">
+                <select
+                  aria-label={tr("Rows per page")}
+                  value={pageSize}
+                  onChange={(e) => {
+                    onPageSizeChange(Number(e.target.value));
+                    onPageChange(1);
+                  }}
+                  className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-background pl-2 pr-6 text-xs text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:outline-none"
+                >
+                  {[10, 25, 50].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+              </div>
+            </Tooltip>
           </label>
         )}
         <span className="tabular-nums khmer-safe">
           {tr("Page")} {page} {tr("of")} {totalPages}
         </span>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => onPageChange(page - 1)}
-            aria-label="Previous page"
-            className="grid size-7 cursor-pointer place-items-center rounded-md border border-input bg-card text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
-          >
-            <ChevronLeft className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => onPageChange(page + 1)}
-            aria-label="Next page"
-            className="grid size-7 cursor-pointer place-items-center rounded-md border border-input bg-card text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
-          >
-            <ChevronRight className="size-3.5" />
-          </button>
+          <Tooltip content={tr("Previous page")} side="top">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => onPageChange(page - 1)}
+              aria-label="Previous page"
+              className="grid size-7 cursor-pointer place-items-center rounded-md border border-input bg-background text-foreground shadow-sm transition-colors hover:bg-accent hover:border-primary/40 disabled:pointer-events-none disabled:opacity-45"
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip content={tr("Next page")} side="top">
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+              aria-label="Next page"
+              className="grid size-7 cursor-pointer place-items-center rounded-md border border-input bg-background text-foreground shadow-sm transition-colors hover:bg-accent hover:border-primary/40 disabled:pointer-events-none disabled:opacity-45"
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
     </div>

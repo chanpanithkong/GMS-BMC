@@ -23,6 +23,8 @@ from app.models.warranty import MaintenanceSchedule, Warranty
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
 from app.services.common import get_system_settings, next_document_number, record_audit_log
+from app.services.housekeeping_service import run_housekeeping_cycle
+from app.services.messaging_service import gateway_health_summary
 
 router = APIRouter(tags=["System Settings & Notifications"])
 
@@ -224,6 +226,7 @@ async def create_tax_code(
 
 @router.get("/system/health")
 async def get_system_health_and_sequences(
+    request: Request,
     current_user: CurrentUser = Depends(require_permission("settings", "view")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -242,14 +245,23 @@ async def get_system_health_and_sequences(
     seqs = (await db.execute(select(DocumentSequence).order_by(DocumentSequence.year.desc(), DocumentSequence.doc_type.asc()))).scalars().all()
     jobs = (await db.execute(select(BackgroundJobRun).order_by(BackgroundJobRun.ran_at.desc()).limit(15))).scalars().all()
     s = await get_system_settings(db)
+    worker_active = bool(getattr(request.app.state, "scheduler_active", False))
     integrations = [
         {"key": "POSTGRESQL", "name": "PostgreSQL Database", "status": "CONNECTED", "endpoint": "postgres:5432"},
         {"key": "MINIO", "name": "MinIO S3 Object Storage", "status": "CONFIGURED" if cfg.MINIO_ENDPOINT else "LOCAL_FALLBACK", "endpoint": cfg.MINIO_ENDPOINT or cfg.UPLOAD_DIR},
-        {"key": "TELEGRAM", "name": "Telegram Bot Gateway", "status": "CONFIGURED" if os.getenv("TELEGRAM_BOT_TOKEN") else "SANDBOX_QUEUE", "endpoint": "api.telegram.org"},
+        *gateway_health_summary(),
+        {
+            "key": "WORKER",
+            "name": "Background Cron Worker",
+            "status": "CONFIGURED" if worker_active else "ON_DEMAND",
+            "endpoint": f"every {cfg.HOUSEKEEPING_INTERVAL_SECONDS}s",
+        },
     ]
     return ok(
         {
             "database": "healthy",
+            "worker_active": worker_active,
+            "worker_interval_seconds": cfg.HOUSEKEEPING_INTERVAL_SECONDS,
             "counts": counts,
             "number_prefixes": s.number_prefixes,
             "sequences": [{"id": str(sq.id), "doc_type": sq.doc_type, "year": sq.year, "last_number": sq.last_number} for sq in seqs],
@@ -283,32 +295,9 @@ async def run_background_maintenance_jobs(
     current_user: CurrentUser = Depends(require_permission("settings", "manage")),
     db: AsyncSession = Depends(get_db),
 ):
-    """FR-146 / FR-102 / FR-124: Mark overdue invoices and refresh maintenance/warranty alert counts."""
-    today = date.today()
-    overdue_invs = (
-        await db.execute(select(Invoice).where(Invoice.status.in_(["UNPAID", "PARTIAL"]), Invoice.due_date.is_not(None), Invoice.due_date < today))
-    ).scalars().all()
-    for inv in overdue_invs:
-        inv.status = "OVERDUE"
-
-    soon = today + timedelta(days=30)
-    exp_wars = int((await db.execute(select(func.count(Warranty.id)).where(Warranty.status == "ACTIVE", Warranty.end_date <= soon))).scalar() or 0)
-    due_maint = int((await db.execute(select(func.count(MaintenanceSchedule.id)).where(MaintenanceSchedule.due_date <= soon))).scalar() or 0)
-
-    summary = f"Marked {len(overdue_invs)} overdue invoices; {exp_wars} expiring warranties; {due_maint} maintenance due"
-    job = BackgroundJobRun(job_name="daily_housekeeping", status="SUCCESS", summary=summary)
-    db.add(job)
-    if overdue_invs or exp_wars or due_maint:
-        db.add(
-            Notification(
-                severity="INFO",
-                title="Background Housekeeping Complete",
-                message=summary,
-                href="/reports",
-            )
-        )
-    await db.commit()
-    return ok({"job_name": job.job_name, "status": job.status, "summary": summary})
+    """FR-146 / FR-102 / FR-124 / FR-035: Execute housekeeping cycle immediately."""
+    res = await run_housekeeping_cycle(db)
+    return ok(res)
 
 
 @router.get("/system/backup/export")
@@ -401,3 +390,124 @@ async def import_csv_records(
             created += 1
     await db.commit()
     return ok({"entity_type": payload.entity_type, "created": created, "skipped": skipped})
+
+
+class TenantCreateRequest(BaseModel):
+    tenant_code: str = Field(..., min_length=3, max_length=30)
+    name: str = Field(..., min_length=2, max_length=150)
+    plan_tier: str = Field(default="PRO", pattern="^(STARTER|PRO|ENTERPRISE)$")
+    status: str = Field(default="ACTIVE", pattern="^(ACTIVE|SUSPENDED|TRIAL)$")
+    max_branches: int = Field(default=5, ge=1, le=500)
+    max_users: int = Field(default=50, ge=1, le=5000)
+    contact_email: Optional[str] = None
+    domain: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class TenantUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    plan_tier: Optional[str] = Field(default=None, pattern="^(STARTER|PRO|ENTERPRISE)$")
+    status: Optional[str] = Field(default=None, pattern="^(ACTIVE|SUSPENDED|TRIAL)$")
+    max_branches: Optional[int] = Field(default=None, ge=1, le=500)
+    max_users: Optional[int] = Field(default=None, ge=1, le=5000)
+    contact_email: Optional[str] = None
+    domain: Optional[str] = None
+    notes: Optional[str] = None
+
+
+def _ensure_platform_admin(user: CurrentUser) -> None:
+    if user.role_code not in ("SUPER_ADMIN", "GARAGE_OWNER"):
+        raise forbidden("Multi-tenant platform admin requires Super Admin or Garage Owner role")
+
+
+@router.get("/tenants")
+async def list_tenants(
+    current_user: CurrentUser = Depends(require_permission("settings", "manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-147 / UI-ADM-05: List platform tenants and licensed branch/user utilization."""
+    _ensure_platform_admin(current_user)
+    rows = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()))).scalars().all()
+    total_branches = int((await db.execute(select(func.count(Branch.id)))).scalar() or 0)
+    total_users = int((await db.execute(select(func.count(User.id)))).scalar() or 0)
+    return ok(
+        [
+            {
+                "id": str(t.id),
+                "tenant_code": t.tenant_code,
+                "name": t.name,
+                "plan_tier": t.plan_tier,
+                "status": t.status,
+                "max_branches": t.max_branches,
+                "max_users": t.max_users,
+                "active_branches": total_branches if i == 0 else 0,
+                "active_users": total_users if i == 0 else 0,
+                "contact_email": t.contact_email,
+                "domain": t.domain,
+                "notes": t.notes,
+                "created_at": t.created_at.isoformat(),
+            }
+            for i, t in enumerate(rows)
+        ]
+    )
+
+
+@router.post("/tenants", status_code=201)
+async def create_tenant(
+    payload: TenantCreateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("settings", "manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-147: Provision a new tenant workspace & quota allocation."""
+    _ensure_platform_admin(current_user)
+    code = payload.tenant_code.strip().upper()
+    dup = (await db.execute(select(Tenant).where(Tenant.tenant_code == code))).scalar_one_or_none()
+    if dup:
+        raise conflict("ERR_DUPLICATE", f"Tenant code '{code}' already exists")
+    t = Tenant(**{**payload.model_dump(), "tenant_code": code})
+    db.add(t)
+    await db.flush()
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="CREATE",
+        entity_type="Tenant",
+        entity_id=str(t.id),
+        new_values={"tenant_code": t.tenant_code, "plan_tier": t.plan_tier},
+    )
+    await db.commit()
+    return ok({"id": str(t.id), "tenant_code": t.tenant_code, "plan_tier": t.plan_tier, "status": t.status})
+
+
+@router.patch("/tenants/{tenant_id}")
+async def update_tenant(
+    tenant_id: uuid.UUID,
+    payload: TenantUpdateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(require_permission("settings", "manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-147: Suspend, reactivate, or adjust plan & quotas for a platform tenant."""
+    _ensure_platform_admin(current_user)
+    t = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    if not t:
+        raise not_found("Tenant")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(t, k, v)
+    await record_audit_log(
+        db,
+        user_id=current_user.id,
+        role_code=current_user.role_code,
+        client_ip=get_client_ip(request),
+        endpoint=str(request.url.path),
+        action="UPDATE",
+        entity_type="Tenant",
+        entity_id=str(t.id),
+        new_values=payload.model_dump(exclude_unset=True),
+    )
+    await db.commit()
+    return ok({"id": str(t.id), "tenant_code": t.tenant_code, "status": t.status, "plan_tier": t.plan_tier})

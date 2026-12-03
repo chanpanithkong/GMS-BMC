@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatKHR, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Section, StatCard } from "@/components/ui";
+import { Badge, Button, Card, Section, StatCard, Tooltip } from "@/components/ui";
 import { Donut, TrendChart } from "@/components/charts";
 
 interface DashboardSummary {
@@ -120,15 +120,28 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex rounded-lg border border-border bg-card/80 p-0.5">
               {["today", "7d", "mtd", "ytd"].map((p) => (
-                <button
+                <Tooltip
                   key={p}
-                  onClick={() => setPeriod(p)}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    period === p ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                  }`}
+                  content={
+                    p === "today"
+                      ? tr("Today's KPIs")
+                      : p === "7d"
+                      ? tr("Last 7 days")
+                      : p === "mtd"
+                      ? tr("Month to date")
+                      : tr("Year to date")
+                  }
+                  side="bottom"
                 >
-                  {p.toUpperCase()}
-                </button>
+                  <button
+                    onClick={() => setPeriod(p)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      period === p ? "bg-primary text-primary-foreground shadow-sm border border-primary" : "border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                    }`}
+                  >
+                    {p.toUpperCase()}
+                  </button>
+                </Tooltip>
               ))}
             </div>
             <Link href="/work-orders?create=1">
@@ -146,7 +159,7 @@ export default function DashboardPage() {
                 <Calendar className="size-4" /> {tr("Book slot")}
               </Button>
             </Link>
-            <Button variant="ghost" onClick={load} aria-label="Refresh">
+            <Button variant="ghost" onClick={load} aria-label="Refresh" tooltip={tr("Refresh dashboard metrics")} tooltipSide="bottom">
               <RefreshCw className="size-4" />
             </Button>
           </div>

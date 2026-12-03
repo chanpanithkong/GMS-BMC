@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface MaintenanceRow {
   id: string;
@@ -119,12 +119,12 @@ export default function MaintenanceRemindersPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Vehicle")}</th>
-                <th className="py-3 px-2">{tr("Customer")}</th>
-                <th className="py-3 px-2">{tr("Service Due")}</th>
-                <th className="py-3 px-2">{tr("Due Date / Mileage")}</th>
-                <th className="py-3 px-2">{tr("Status")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="license_plate" pager={pager}>{tr("Vehicle")}</Th>
+                <Th sortKey="customer_name" pager={pager}>{tr("Customer")}</Th>
+                <Th sortKey="service_name" pager={pager}>{tr("Service Due")}</Th>
+                <Th sortKey="due_date" pager={pager}>{tr("Due Date / Mileage")}</Th>
+                <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">

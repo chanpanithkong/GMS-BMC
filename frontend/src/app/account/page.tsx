@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { KeyRound, ShieldCheck, History, Smartphone, LogOut } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
-import { Badge, Button, Card, Input, PageHeader, PaginationBar, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, PageHeader, PaginationBar, Th, usePagination } from "@/components/ui";
 
 interface LoginRow {
   id: string;
@@ -225,10 +225,10 @@ export default function MyAccountPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border uppercase text-muted-foreground">
-                <th className="py-2 px-2">Session Family</th>
-                <th className="py-2 px-2">Created</th>
-                <th className="py-2 px-2">Expires</th>
-                <th className="py-2 px-2">Action</th>
+                <Th sortKey="family_id" pager={sessionsPager} className="py-2 px-2">Session Family</Th>
+                <Th sortKey="created_at" pager={sessionsPager} className="py-2 px-2">Created</Th>
+                <Th sortKey="expires_at" pager={sessionsPager} className="py-2 px-2">Expires</Th>
+                <Th className="py-2 px-2">Action</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -271,10 +271,10 @@ export default function MyAccountPage() {
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-border uppercase text-muted-foreground">
-              <th className="py-2.5 px-2">Timestamp</th>
-              <th className="py-2.5 px-2">IP Address</th>
-              <th className="py-2.5 px-2">Status</th>
-              <th className="py-2.5 px-2">Client / Details</th>
+              <Th sortKey="created_at" pager={pager} className="py-2.5 px-2">Timestamp</Th>
+              <Th sortKey="ip_address" pager={pager} className="py-2.5 px-2">IP Address</Th>
+              <Th sortKey="success" pager={pager} className="py-2.5 px-2">Status</Th>
+              <Th sortKey="failure_reason" pager={pager} className="py-2.5 px-2">Client / Details</Th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">

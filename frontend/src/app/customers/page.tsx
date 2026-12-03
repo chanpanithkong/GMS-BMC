@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Eye, FileDown, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface CustomerRow {
   id: string;
@@ -187,14 +187,14 @@ export default function CustomersPage() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                <th className="py-3 px-2">{tr("Code")}</th>
-                <th className="py-3 px-2">{tr("Name (EN / KM)")}</th>
-                <th className="py-3 px-2">{tr("Type")}</th>
-                <th className="py-3 px-2">{tr("Phone")}</th>
-                <th className="py-3 px-2">{tr("Vehicles")}</th>
-                <th className="py-3 px-2">{tr("Total Spend")}</th>
-                <th className="py-3 px-2">{tr("Balance Due")}</th>
-                <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                <Th sortKey="customer_code" pager={pager}>{tr("Code")}</Th>
+                <Th sortKey="name_en" pager={pager}>{tr("Name (EN / KM)")}</Th>
+                <Th sortKey="customer_type" pager={pager}>{tr("Type")}</Th>
+                <Th sortKey="phone_primary" pager={pager}>{tr("Phone")}</Th>
+                <Th sortKey="vehicles_count" pager={pager}>{tr("Vehicles")}</Th>
+                <Th sortKey="total_spend_usd" pager={pager}>{tr("Total Spend")}</Th>
+                <Th sortKey="balance_due_usd" pager={pager}>{tr("Balance Due")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -214,18 +214,18 @@ export default function CustomersPage() {
                   <td className="py-3 px-2 font-semibold text-rose-600">{formatUSD(c.balance_due_usd)}</td>
                   <td className="py-3 px-2 text-right space-x-1">
                     {can("customers", "update") && (
-                      <Button size="sm" variant="outline" onClick={() => openEdit(c)}>
+                      <Button size="sm" variant="outline" tooltip={tr("Edit Customer")} onClick={() => openEdit(c)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => openDetail(c.id)}>
+                    <Button size="sm" variant="outline" tooltip={tr("View Profile, Vehicles & History")} onClick={() => openDetail(c.id)}>
                       <Eye className="h-3.5 w-3.5" /> {tr("Dossier")}
                     </Button>
                     {can("customers", "delete") && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        title={tr("Deactivate / Delete")}
+                        tooltip={tr("Deactivate / Delete")}
                         onClick={async () => {
                           if (!window.confirm(tr("Deactivate or delete this customer?"))) return;
                           await apiFetch(`/customers/${c.id}`, { method: "DELETE" });

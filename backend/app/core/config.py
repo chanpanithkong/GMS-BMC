@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     MINIO_ACCESS_KEY: str = ""
     MINIO_SECRET_KEY: str = ""
 
+    ENABLE_BACKGROUND_WORKER: bool = True
+    HOUSEKEEPING_INTERVAL_SECONDS: int = 300
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -5,7 +5,7 @@ import { Plus, Search, Wrench, CheckCircle2, XCircle, Receipt, PackageCheck, Fil
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
-import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, usePagination } from "@/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface WOEvent {
   id: string;
@@ -354,10 +354,10 @@ export default function WorkOrdersPage() {
         subtitle="11-state Job Card lifecycle, atomic spare parts issue, supplemental approvals & mandatory QC gate"
         action={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant={viewMode === "list" ? "primary" : "outline"} onClick={() => setViewMode("list")}>
+            <Button size="sm" variant={viewMode === "list" ? "primary" : "outline"} tooltip={tr("Tabular Job Card list")} onClick={() => setViewMode("list")}>
               <List className="h-3.5 w-3.5" /> {tr("List")}
             </Button>
-            <Button size="sm" variant={viewMode === "kanban" ? "primary" : "outline"} onClick={() => setViewMode("kanban")}>
+            <Button size="sm" variant={viewMode === "kanban" ? "primary" : "outline"} tooltip={tr("Drag-and-drop workflow stages")} onClick={() => setViewMode("kanban")}>
               <LayoutGrid className="h-3.5 w-3.5" /> {tr("Kanban View")}
             </Button>
             {can("work_orders", "create") && (
@@ -374,10 +374,10 @@ export default function WorkOrdersPage() {
           <button
             key={st}
             onClick={() => setStatusTab(st)}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border khmer-safe ${
+            className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium shadow-sm transition-colors khmer-safe ${
               statusTab === st
                 ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-muted-foreground hover:bg-muted/40"
+                : "border-input bg-secondary text-secondary-foreground hover:bg-accent"
             }`}
           >
             {tr(st)}
@@ -423,13 +423,13 @@ export default function WorkOrdersPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
-                  <th className="py-3 px-2">{tr("WO #")}</th>
-                  <th className="py-3 px-2">{tr("Vehicle")}</th>
-                  <th className="py-3 px-2">{tr("Customer")}</th>
-                  <th className="py-3 px-2">{tr("Bay")}</th>
-                  <th className="py-3 px-2">{tr("Status")}</th>
-                  <th className="py-3 px-2">{tr("Total ($)")}</th>
-                  <th className="py-3 px-2 text-right">{tr("Actions")}</th>
+                  <Th sortKey="wo_number" pager={pager}>{tr("WO #")}</Th>
+                  <Th sortKey="license_plate" pager={pager}>{tr("Vehicle")}</Th>
+                  <Th sortKey="customer_name" pager={pager}>{tr("Customer")}</Th>
+                  <Th sortKey="bay_number" pager={pager}>{tr("Bay")}</Th>
+                  <Th sortKey="status" pager={pager}>{tr("Status")}</Th>
+                  <Th sortKey="total_usd" pager={pager}>{tr("Total ($)")}</Th>
+                  <Th align="right">{tr("Actions")}</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -647,10 +647,10 @@ export default function WorkOrdersPage() {
                   Mark Delivered
                 </Button>
               )}
-              <Button size="sm" variant="outline" onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=job_card`, `${selected.wo_number}-job-card.pdf`)}>
+              <Button size="sm" variant="outline" tooltip={tr("Download Technician Job Card PDF")} onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=job_card`, `${selected.wo_number}-job-card.pdf`)}>
                 <FileDown className="h-3.5 w-3.5" /> {tr("Job Card PDF")}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=customer`, `${selected.wo_number}-customer.pdf`)}>
+              <Button size="sm" variant="outline" tooltip={tr("Download Customer Estimate / Summary PDF")} onClick={() => downloadFile(`/work-orders/${selected.id}/pdf?mode=customer`, `${selected.wo_number}-customer.pdf`)}>
                 <FileDown className="h-3.5 w-3.5" /> {tr("Customer Copy PDF")}
               </Button>
               {(selected.services.some((s) => s.is_supplemental && !s.supplemental_approved) ||
@@ -715,6 +715,7 @@ export default function WorkOrdersPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          tooltip={tr("Remove Service Line")}
                           onClick={async () => {
                             await apiFetch(`/work-orders/${selected.id}/services/${s.id}`, { method: "DELETE" });
                             await load();
@@ -761,6 +762,7 @@ export default function WorkOrdersPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          tooltip={tr("Remove Part Line")}
                           onClick={async () => {
                             await apiFetch(`/work-orders/${selected.id}/parts/${p.id}`, { method: "DELETE" });
                             await load();
@@ -815,6 +817,7 @@ export default function WorkOrdersPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          tooltip={tr("Remove Sublet Charge")}
                           onClick={async () => {
                             await apiFetch(`/work-orders/${selected.id}/sublets/${sb.id}`, { method: "DELETE" });
                             await load();

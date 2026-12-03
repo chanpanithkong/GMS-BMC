@@ -614,6 +614,94 @@ async def test_srs_v1_warranty_refund_journal_and_reports(client: AsyncClient):
     r_jrn = await client.get("/api/v1/reports/accounting-journal", headers=acc_h)
     assert r_jrn.status_code == 200 and r_jrn.json()["data"]["balanced"] is True
 
+    # FR-147 Multi-Tenant Platform Admin + FR-034 Time-Grid Reschedule Conflict Guard
+    assert (await client.get("/api/v1/tenants", headers=adv_h)).status_code == 403
+    r_tns = await client.get("/api/v1/tenants", headers=own_h)
+    assert r_tns.status_code == 200 and any(t["tenant_code"] == "TNT-ICTBMC" for t in r_tns.json()["data"])
+    r_tn_new = await client.post(
+        "/api/v1/tenants",
+        headers=own_h,
+        json={"tenant_code": "TNT-SR02", "name": "Siem Reap Auto Branch Tenant", "plan_tier": "PRO", "max_branches": 3, "max_users": 25},
+    )
+    assert r_tn_new.status_code == 201
+    tn_id = r_tn_new.json()["data"]["id"]
+    assert (await client.patch(f"/api/v1/tenants/{tn_id}", headers=own_h, json={"status": "SUSPENDED", "plan_tier": "ENTERPRISE"})).json()["data"]["status"] == "SUSPENDED"
+
+    if len(vehs_p2) >= 2 and len(cust_p2) >= 2:
+        r_a1 = await client.post(
+            "/api/v1/appointments",
+            headers=adv_h,
+            json={
+                "customer_id": cust_p2[0]["id"],
+                "vehicle_id": vehs_p2[0]["id"],
+                "bay_number": "BAY-01",
+                "scheduled_start": "2027-02-01T09:00:00Z",
+                "scheduled_end": "2027-02-01T10:00:00Z",
+            },
+        )
+        r_a2 = await client.post(
+            "/api/v1/appointments",
+            headers=adv_h,
+            json={
+                "customer_id": cust_p2[1]["id"],
+                "vehicle_id": vehs_p2[1]["id"],
+                "bay_number": "BAY-02",
+                "scheduled_start": "2027-02-01T11:00:00Z",
+                "scheduled_end": "2027-02-01T12:00:00Z",
+            },
+        )
+        if r_a1.status_code == 201 and r_a2.status_code == 201:
+            a2_id = r_a2.json()["data"]["id"]
+            assert (
+                await client.patch(
+                    f"/api/v1/appointments/{a2_id}",
+                    headers=adv_h,
+                    json={"bay_number": "BAY-01", "scheduled_start": "2027-02-01T09:00:00Z", "scheduled_end": "2027-02-01T10:00:00Z"},
+                )
+            ).status_code == 409
+            r_resched = await client.patch(
+                f"/api/v1/appointments/{a2_id}",
+                headers=adv_h,
+                json={"bay_number": "BAY-03", "scheduled_start": "2027-02-01T14:00:00Z", "scheduled_end": "2027-02-01T15:00:00Z"},
+            )
+            assert r_resched.status_code == 200 and r_resched.json()["data"]["bay_number"] == "BAY-03"
+
+    # Option 2: Automated 24h Appointment Reminders (FR-035) + Outbound Sweep & SMTP/SMS Dispatcher Health (FR-145/146/150)
+    from datetime import datetime, timedelta, timezone
+
+    soon_start = (datetime.now(timezone.utc) + timedelta(hours=6)).replace(microsecond=0)
+    soon_end = soon_start + timedelta(hours=1)
+    r_apt_soon = await client.post(
+        "/api/v1/appointments",
+        headers=adv_h,
+        json={
+            "customer_id": cust_p2[0]["id"],
+            "vehicle_id": vehs_p2[0]["id"],
+            "bay_number": "BAY-05",
+            "scheduled_start": soon_start.isoformat(),
+            "scheduled_end": soon_end.isoformat(),
+        },
+    )
+    assert r_apt_soon.status_code == 201
+    r_job2 = await client.post("/api/v1/system/jobs/run", headers=own_h)
+    assert r_job2.status_code == 200
+    j_data = r_job2.json()["data"]
+    assert j_data["reminders_queued"] >= 1 and j_data["deliveries_dispatched"] >= 1
+
+    r_hlth2 = await client.get("/api/v1/system/health", headers=own_h)
+    integ_keys = {i["key"] for i in r_hlth2.json()["data"]["integrations"]}
+    assert {"POSTGRESQL", "MINIO", "TELEGRAM", "SMTP_EMAIL", "SMS_WEBHOOK", "WORKER"}.issubset(integ_keys)
+
+    r_em = await client.post(
+        "/api/v1/notifications/send",
+        headers=own_h,
+        json={"event_key": "INVOICE_SENT", "channel": "EMAIL", "recipient": "owner@ictbmc-gms.com", "message_body": "Email receipt check"},
+    )
+    assert r_em.status_code == 201
+    em_id = r_em.json()["data"]["id"]
+    r_em_retry = await client.post(f"/api/v1/notifications/deliveries/{em_id}/retry", headers=own_h)
+    assert r_em_retry.status_code == 200 and r_em_retry.json()["data"]["gateway_mode"] in ("LIVE", "SANDBOX")
+
 
 
 

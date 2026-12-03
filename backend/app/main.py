@@ -1,4 +1,6 @@
+import asyncio
 from contextlib import asynccontextmanager
+import logging
 import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -70,6 +72,28 @@ async def _ensure_schema_columns(conn) -> None:
                 await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {sqlite_ddl}"))
 
 
+logger = logging.getLogger("gms.worker")
+
+
+async def _housekeeping_loop(app_ref: FastAPI) -> None:
+    """Periodic asyncio worker running overdue invoice checks, 24h reminders & outbound sweep."""
+    from app.services.housekeeping_service import run_housekeeping_cycle
+
+    interval = max(30, int(settings.HOUSEKEEPING_INTERVAL_SECONDS))
+    try:
+        await asyncio.sleep(5)
+        while True:
+            try:
+                async with AsyncSessionLocal() as db:
+                    res = await run_housekeeping_cycle(db)
+                    app_ref.state.last_housekeeping_summary = res.get("summary")
+            except Exception as exc:
+                logger.warning("Background housekeeping iteration failed: %s", exc)
+            await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        return
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
@@ -77,7 +101,22 @@ async def lifespan(app: FastAPI):
         await _ensure_schema_columns(conn)
     async with AsyncSessionLocal() as db:
         await seed_initial_data(db)
-    yield
+
+    worker_task = None
+    app.state.scheduler_active = False
+    if settings.ENABLE_BACKGROUND_WORKER and settings.ENVIRONMENT != "test":
+        app.state.scheduler_active = True
+        worker_task = asyncio.create_task(_housekeeping_loop(app))
+    try:
+        yield
+    finally:
+        app.state.scheduler_active = False
+        if worker_task is not None:
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
