@@ -1,4 +1,4 @@
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 import uuid
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -96,6 +96,19 @@ def require_permission(module: str, action: str) -> Callable[..., CurrentUser]:
         return current_user
 
     return _checker
+
+
+def resolve_branch_id(request: Request, explicit_branch_id: Optional[uuid.UUID] = None) -> Optional[uuid.UUID]:
+    """Resolve optional branch scope from query parameter or X-Branch-Id header."""
+    if explicit_branch_id is not None:
+        return explicit_branch_id
+    raw = (request.headers.get("X-Branch-Id") or "").strip()
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        return None
 
 
 def get_client_ip(request: Request) -> str:

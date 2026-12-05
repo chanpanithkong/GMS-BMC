@@ -2,17 +2,17 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, require_permission
+from app.core.deps import CurrentUser, require_permission, resolve_branch_id
 from app.core.security import to_khr
 from app.models.crm import Appointment, Customer, Vehicle
 from app.models.finance import Expense, Invoice, InvoiceItem, Payment
-from app.models.inventory import InventoryStock, SparePart
+from app.models.inventory import InventoryStock, SparePart, Warehouse
 from app.models.warranty import Warranty
 from app.models.workshop import WorkOrder
 from app.schemas.common import ok
@@ -23,6 +23,7 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 @router.get("/summary")
 async def get_dashboard_summary(
+    request: Request,
     branch_id: Optional[uuid.UUID] = None,
     period: str = "mtd",
     start_date: Optional[date] = None,
@@ -30,6 +31,7 @@ async def get_dashboard_summary(
     current_user: CurrentUser = Depends(require_permission("dashboard", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     settings = await get_system_settings(db)
     rate = settings.exchange_rate_khr
     now = datetime.now(timezone.utc)
@@ -51,20 +53,29 @@ async def get_dashboard_summary(
 
     total_customers = (await db.execute(select(func.count(Customer.id)).where(Customer.is_active == True))).scalar() or 0
     total_vehicles = (await db.execute(select(func.count(Vehicle.id)))).scalar() or 0
-    total_work_orders = (await db.execute(select(func.count(WorkOrder.id)))).scalar() or 0
+    wo_cond = [WorkOrder.branch_id == active_branch] if active_branch else []
+    apt_cond = [Appointment.branch_id == active_branch] if active_branch else []
+    inv_cond = [Invoice.branch_id == active_branch] if active_branch else []
+    war_cond = [Warranty.branch_id == active_branch] if active_branch else []
+
+    total_work_orders = (await db.execute(select(func.count(WorkOrder.id)).where(*wo_cond))).scalar() or 0
     todays_appointments = (
         await db.execute(
             select(func.count(Appointment.id)).where(
                 Appointment.scheduled_start >= today_start,
                 Appointment.scheduled_start < today_end,
                 Appointment.status.notin_(["CANCELLED"]),
+                *apt_cond,
             )
         )
     ).scalar() or 0
 
     under_repair_count = (
         await db.execute(
-            select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["APPROVED", "IN_PROGRESS", "WAITING_FOR_PARTS", "QUALITY_INSPECTION"]))
+            select(func.count(WorkOrder.id)).where(
+                WorkOrder.status.in_(["APPROVED", "IN_PROGRESS", "WAITING_FOR_PARTS", "QUALITY_INSPECTION"]),
+                *wo_cond,
+            )
         )
     ).scalar() or 0
 
@@ -74,13 +85,14 @@ async def get_dashboard_summary(
                 WorkOrder.status.in_(["COMPLETED", "QUALITY_INSPECTION", "READY_FOR_PICKUP", "DELIVERED"]),
                 WorkOrder.created_at >= period_start,
                 WorkOrder.created_at < period_end,
+                *wo_cond,
             )
         )
     ).scalar() or 0
 
     pending_wo_count = (
         await db.execute(
-            select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["DRAFT", "PENDING_APPROVAL", "APPROVED"]))
+            select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["DRAFT", "PENDING_APPROVAL", "APPROVED"]), *wo_cond)
         )
     ).scalar() or 0
 
@@ -98,12 +110,14 @@ async def get_dashboard_summary(
                 Invoice.status != "CANCELLED",
                 Invoice.created_at >= period_start,
                 Invoice.created_at < period_end,
+                *inv_cond,
             )
         )
         mtd_revenue_usd = Decimal(str(rev_res.scalar() or 0))
         rec_res = await db.execute(
             select(func.coalesce(func.sum(Invoice.balance_due_usd), 0)).where(
-                Invoice.status.in_(["UNPAID", "PARTIAL", "OVERDUE"])
+                Invoice.status.in_(["UNPAID", "PARTIAL", "OVERDUE"]),
+                *inv_cond,
             )
         )
         outstanding_receivables_usd = Decimal(str(rec_res.scalar() or 0))
@@ -114,13 +128,17 @@ async def get_dashboard_summary(
             )
         )
         period_expenses_usd = Decimal(str(exp_res.scalar() or 0))
-        col_res = await db.execute(
-            select(func.coalesce(func.sum(Payment.amount_usd_equiv), 0)).where(
+        col_stmt = (
+            select(func.coalesce(func.sum(Payment.amount_usd_equiv), 0))
+            .join(Invoice, Invoice.id == Payment.invoice_id)
+            .where(
                 Payment.is_voided == False,
                 Payment.paid_at >= period_start,
                 Payment.paid_at < period_end,
+                *inv_cond,
             )
         )
+        col_res = await db.execute(col_stmt)
         period_collections_usd = Decimal(str(col_res.scalar() or 0))
         cogs_res = await db.execute(
             select(func.coalesce(func.sum(InvoiceItem.unit_cost_usd * InvoiceItem.quantity), 0))
@@ -130,18 +148,28 @@ async def get_dashboard_summary(
                 Invoice.status != "CANCELLED",
                 Invoice.created_at >= period_start,
                 Invoice.created_at < period_end,
+                *inv_cond,
             )
         )
         parts_cogs = Decimal(str(cogs_res.scalar() or 0))
         net_profit_usd = mtd_revenue_usd - parts_cogs - period_expenses_usd
 
     # Low stock items (FR-004)
-    stock_stmt = (
-        select(SparePart, func.coalesce(func.sum(InventoryStock.stock_on_hand), 0).label("qty"))
-        .outerjoin(InventoryStock, InventoryStock.spare_part_id == SparePart.id)
-        .where(SparePart.is_active == True)
-        .group_by(SparePart.id)
-    )
+    if active_branch:
+        stock_stmt = (
+            select(SparePart, func.coalesce(func.sum(InventoryStock.stock_on_hand), 0).label("qty"))
+            .join(InventoryStock, InventoryStock.spare_part_id == SparePart.id)
+            .join(Warehouse, Warehouse.id == InventoryStock.warehouse_id)
+            .where(SparePart.is_active == True, Warehouse.branch_id == active_branch)
+            .group_by(SparePart.id)
+        )
+    else:
+        stock_stmt = (
+            select(SparePart, func.coalesce(func.sum(InventoryStock.stock_on_hand), 0).label("qty"))
+            .outerjoin(InventoryStock, InventoryStock.spare_part_id == SparePart.id)
+            .where(SparePart.is_active == True)
+            .group_by(SparePart.id)
+        )
     stock_rows = (await db.execute(stock_stmt)).all()
     low_stock_items = []
     for sp, qty in stock_rows:
@@ -166,7 +194,7 @@ async def get_dashboard_summary(
         await db.execute(
             select(Warranty)
             .options(selectinload(Warranty.vehicle))
-            .where(Warranty.status == "ACTIVE", Warranty.end_date >= today_d, Warranty.end_date <= today_d + timedelta(days=30))
+            .where(Warranty.status == "ACTIVE", Warranty.end_date >= today_d, Warranty.end_date <= today_d + timedelta(days=30), *war_cond)
             .order_by(Warranty.end_date.asc())
             .limit(8)
         )
@@ -186,6 +214,7 @@ async def get_dashboard_summary(
         await db.execute(
             select(WorkOrder)
             .options(selectinload(WorkOrder.vehicle), selectinload(WorkOrder.customer))
+            .where(*wo_cond)
             .order_by(WorkOrder.updated_at.desc())
         )
     ).scalars().all()
@@ -221,7 +250,8 @@ async def get_dashboard_summary(
     # Recent transactions (10 latest payments)
     recent_transactions = []
     if not hide_financials:
-        pay_res = await db.execute(select(Payment).order_by(Payment.paid_at.desc()).limit(10))
+        pay_stmt = select(Payment).join(Invoice, Invoice.id == Payment.invoice_id).where(*inv_cond).order_by(Payment.paid_at.desc()).limit(10)
+        pay_res = await db.execute(pay_stmt)
         for p in pay_res.scalars().all():
             recent_transactions.append(
                 {
@@ -240,7 +270,7 @@ async def get_dashboard_summary(
     revenue_chart = []
     category_mix = []
     if not hide_financials:
-        invs = (await db.execute(select(Invoice).where(Invoice.status != "CANCELLED"))).scalars().all()
+        invs = (await db.execute(select(Invoice).where(Invoice.status != "CANCELLED", *inv_cond))).scalars().all()
         exps = (await db.execute(select(Expense))).scalars().all()
         range_days = (period_end.date() - period_start.date()).days
         if range_days <= 31 and period in ("today", "7d", "week", "custom"):
@@ -276,7 +306,8 @@ async def get_dashboard_summary(
                     month_buckets[mk]["expense"] += float(ex.amount_usd)
             revenue_chart = list(month_buckets.values())
 
-        item_rows = (await db.execute(select(InvoiceItem))).scalars().all()
+        item_stmt = select(InvoiceItem).join(Invoice, Invoice.id == InvoiceItem.invoice_id).where(Invoice.status != "CANCELLED", *inv_cond)
+        item_rows = (await db.execute(item_stmt)).scalars().all()
         svc_total = sum(float(it.line_total_usd) for it in item_rows if it.item_type == "SERVICE")
         part_total = sum(float(it.line_total_usd) for it in item_rows if it.item_type == "PART")
         sub_total = sum(float(it.line_total_usd) for it in item_rows if it.item_type == "SUBLET")

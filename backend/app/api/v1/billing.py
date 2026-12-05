@@ -692,6 +692,47 @@ async def approve_cash_closing(
     return ok({"id": str(c.id), "status": c.status})
 
 
+@router.get("/cash-closings/{closing_id}/pdf")
+async def download_cash_closing_pdf(
+    closing_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("payments", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Workflow 11: Generate printable Daily Cash Closing reconciliation report PDF."""
+    c = (await db.execute(select(CashClosing).where(CashClosing.id == closing_id))).scalar_one_or_none()
+    if not c:
+        raise not_found("Cash Closing")
+    settings = await get_system_settings(db)
+    rows = [
+        ["Cash USD Drawer", f"${float(c.expected_usd):,.2f}", f"${float(c.counted_usd):,.2f}"],
+        ["Cash KHR Drawer", f"KHR {int(c.expected_khr):,}", f"KHR {int(c.counted_khr):,}"],
+    ]
+    pdf_bytes = render_document_pdf(
+        title="DAILY CASH CLOSING REPORT",
+        subtitle=f"{c.closing_no} · Shift {c.shift_date.isoformat()}",
+        garage_name=settings.garage_name_en,
+        garage_info=f"{settings.address} | Tel: {settings.phone}",
+        meta_lines=[
+            ("Closing #", c.closing_no),
+            ("Shift Date", c.shift_date.isoformat()),
+            ("Locked FX Rate", f"$1 = {int(c.exchange_rate_khr):,} KHR"),
+            ("Status", c.status),
+            ("Notes", c.notes or "-"),
+        ],
+        headers=["Drawer Currency", "Expected System Total", "Physical Counted Total"],
+        rows=rows,
+        totals=[
+            ("Net Variance (USD)", f"${float(c.variance_usd):,.2f}"),
+            ("Tolerance Policy (BR-018)", "+/- $2.00 USD"),
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{c.closing_no}.pdf"'},
+    )
+
+
 @router.get("/payments/refunds")
 async def list_refunds(
     current_user: CurrentUser = Depends(require_permission("payments", "view")),
