@@ -421,8 +421,8 @@ export function RbacMatrixPanel({
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter modules..."
-                className="h-8 pl-8 text-xs"
+                placeholder={tr("Filter modules...")}
+                className="h-8 pl-8 text-xs khmer-safe"
               />
             </div>
           )}
@@ -471,7 +471,7 @@ export function RbacMatrixPanel({
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
-                {dom === "ALL" ? `All Modules (${allModules.length})` : dom}
+                {dom === "ALL" ? `${tr("All Modules")} (${allModules.length})` : tr(dom)}
               </button>
             ))}
           </div>
@@ -488,7 +488,7 @@ export function RbacMatrixPanel({
                   >
                     {TIER_STYLES[tier].code}
                   </span>
-                  <span>{TIER_STYLES[tier].label}</span>
+                  <span className="khmer-safe">{tr(TIER_STYLES[tier].label)}</span>
                 </span>
               ))}
             </div>
@@ -500,15 +500,15 @@ export function RbacMatrixPanel({
       {viewMode === "matrix" && (
         <div className="overflow-x-auto">
           {orderedRoles.length === 0 ? (
-            <div className="px-4 py-12 text-center text-xs text-muted-foreground">
-              No roles loaded or insufficient permissions to inspect RBAC roles.
+            <div className="px-4 py-12 text-center text-xs text-muted-foreground khmer-safe">
+              {tr("No roles found or insufficient permissions.")}
             </div>
           ) : (
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/40">
-                  <th className="sticky left-0 z-20 min-w-[220px] border-r border-border bg-muted/95 px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
-                    Module / Capability
+                  <th className="sticky left-0 z-20 min-w-[220px] border-r border-border bg-muted/95 px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur khmer-safe">
+                    {tr("Module / Capability")}
                   </th>
                   {orderedRoles.map((r) => {
                     const activeCount = r.permissions.filter((p) => getAccessTier(p) !== "none").length;
@@ -542,9 +542,9 @@ export function RbacMatrixPanel({
                       <tr className="bg-muted/20">
                         <td
                           colSpan={1 + orderedRoles.length}
-                          className="sticky left-0 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
+                          className="sticky left-0 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground khmer-safe"
                         >
-                          {domain}
+                          {tr(domain)}
                         </td>
                       </tr>
                       {mods.map((mod) => {
@@ -552,7 +552,7 @@ export function RbacMatrixPanel({
                         return (
                           <tr key={mod} className="group transition-colors hover:bg-muted/25">
                             <td className="sticky left-0 z-10 border-r border-border bg-card px-4 py-2.5 group-hover:bg-muted/25">
-                              <div className="font-medium text-foreground">{meta.label}</div>
+                              <div className="font-medium text-foreground khmer-safe">{tr(meta.label)}</div>
                               <div className="font-mono text-[10px] text-muted-foreground">{mod}</div>
                             </td>
                             {orderedRoles.map((r) => {
@@ -589,8 +589,8 @@ export function RbacMatrixPanel({
                 })}
                 {filteredModules.length === 0 && (
                   <tr>
-                    <td colSpan={1 + orderedRoles.length} className="px-4 py-10 text-center text-xs text-muted-foreground">
-                      No modules match your search filter.
+                    <td colSpan={1 + orderedRoles.length} className="px-4 py-10 text-center text-xs text-muted-foreground khmer-safe">
+                      {tr("No modules match your search filter.")}
                     </td>
                   </tr>
                 )}
@@ -605,8 +605,8 @@ export function RbacMatrixPanel({
         <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           {/* Left Role Selector Rail */}
           <div className="space-y-1.5 p-3 lg:col-span-4 xl:col-span-3">
-            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Select Role ({orderedRoles.length})
+            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground khmer-safe">
+              {tr("Select Role")} ({orderedRoles.length})
             </div>
             {orderedRoles.map((r) => {
               const selected = activeRole?.id === r.id;
@@ -656,23 +656,23 @@ export function RbacMatrixPanel({
                       <span className="text-sm font-semibold text-foreground">{activeRole.name_en}</span>
                       {isDirty && <Badge tone="amber" dot>Unsaved Changes</Badge>}
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                      <span>{draftStats.manage} Manage</span>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground khmer-safe">
+                      <span>{draftStats.manage} {tr("Manage")}</span>
                       <span>·</span>
-                      <span>{draftStats.approve} Approve</span>
+                      <span>{draftStats.approve} {tr("Approve")}</span>
                       <span>·</span>
-                      <span>{draftStats.write} Write</span>
+                      <span>{draftStats.write} {tr("Write")}</span>
                       <span>·</span>
-                      <span>{draftStats.view} View</span>
+                      <span>{draftStats.view} {tr("View")}</span>
                     </div>
                   </div>
                   {canManage && (
                     <div className="flex items-center gap-2">
                       <Button size="sm" variant="outline" onClick={resetDraft} disabled={!isDirty || saving}>
-                        <RotateCcw className="size-3.5" /> Reset
+                        <RotateCcw className="size-3.5" /> {tr("Reset")}
                       </Button>
                       <Button size="sm" variant="secondary" onClick={handleSave} disabled={!isDirty || saving}>
-                        <Save className="size-3.5" /> {saving ? "Saving..." : tr("Save Permissions")}
+                        <Save className="size-3.5" /> {saving ? tr("Saving...") : tr("Save Permissions")}
                       </Button>
                     </div>
                   )}
@@ -682,14 +682,14 @@ export function RbacMatrixPanel({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-border bg-muted/40 text-[11px] uppercase text-muted-foreground">
-                        <th className="px-4 py-2.5">Module</th>
+                        <th className="px-4 py-2.5 khmer-safe">{tr("Module")}</th>
                         {FLAG_COLS.map((f) => (
-                          <th key={f.key} className="px-1.5 py-2.5 text-center" title={f.label}>
-                            <span className="hidden sm:inline">{f.label}</span>
+                          <th key={f.key} className="px-1.5 py-2.5 text-center khmer-safe" title={tr(f.label)}>
+                            <span className="hidden sm:inline">{tr(f.label)}</span>
                             <span className="sm:hidden">{f.short}</span>
                           </th>
                         ))}
-                        {canManage && <th className="px-3 py-2.5 text-right">Quick Preset</th>}
+                        {canManage && <th className="px-3 py-2.5 text-right khmer-safe">{tr("Quick Preset")}</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -711,7 +711,7 @@ export function RbacMatrixPanel({
                                   {TIER_STYLES[tier].code}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="font-medium text-foreground">{meta.label}</div>
+                                  <div className="font-medium text-foreground khmer-safe">{tr(meta.label)}</div>
                                   <div className="font-mono text-[10px] text-muted-foreground">{mod}</div>
                                 </div>
                               </div>
@@ -774,18 +774,18 @@ export function RbacMatrixPanel({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/40 uppercase text-muted-foreground">
-                <th className="px-4 py-3">Role Code</th>
-                <th className="px-4 py-3">Title (EN / KM)</th>
-                <th className="px-4 py-3">Module Coverage</th>
-                <th className="px-4 py-3">Capability Breakdown</th>
-                <th className="px-4 py-3 text-right">{tr("Actions")}</th>
+                <th className="px-4 py-3 khmer-safe">{tr("Role Code")}</th>
+                <th className="px-4 py-3 khmer-safe">{tr("Title (EN / KM)")}</th>
+                <th className="px-4 py-3 khmer-safe">{tr("Module Coverage")}</th>
+                <th className="px-4 py-3 khmer-safe">{tr("Capability Breakdown")}</th>
+                <th className="px-4 py-3 text-right khmer-safe">{tr("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {orderedRoles.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-xs text-muted-foreground">
-                    No roles found or insufficient permissions.
+                  <td colSpan={5} className="px-4 py-10 text-center text-xs text-muted-foreground khmer-safe">
+                    {tr("No roles found or insufficient permissions.")}
                   </td>
                 </tr>
               ) : (

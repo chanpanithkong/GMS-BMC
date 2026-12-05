@@ -216,6 +216,7 @@ export function StatCard({
   icon: React.ReactNode;
   accent?: "emerald" | "gold" | "info" | "success" | "danger" | "warning" | "blue" | "amber" | "rose" | "indigo";
 }) {
+  const { tr } = useAuth();
   const ringMap: Record<string, string> = {
     emerald: "bg-accent text-primary",
     default: "bg-accent text-primary",
@@ -235,13 +236,13 @@ export function StatCard({
       className="relative h-full overflow-hidden bg-gradient-to-b from-card to-muted/30 p-4"
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="text-[13px] font-medium text-muted-foreground">{label}</p>
+        <p className="text-[13px] font-medium text-muted-foreground khmer-safe">{tr(label)}</p>
         <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", ringMap[accent] ?? ringMap.emerald)}>
           {icon}
         </span>
       </div>
       <div className="mt-2 text-[1.65rem] font-semibold tracking-tight text-foreground tabular-nums">{value}</div>
-      {subvalue && <p className="mt-0.5 text-xs font-medium text-muted-foreground tabular-nums">{subvalue}</p>}
+      {subvalue && <p className="mt-0.5 text-xs font-medium text-muted-foreground tabular-nums khmer-safe">{typeof subvalue === "string" ? tr(subvalue) : subvalue}</p>}
       {footer && <div className="mt-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">{footer}</div>}
     </Card>
   );
@@ -262,12 +263,13 @@ export function Section({
   className?: string;
   flush?: boolean;
 }) {
+  const { tr } = useAuth();
   return (
     <Card className={cn("overflow-hidden", className)}>
       <div className="flex flex-wrap items-start justify-between gap-2 px-5 pt-4 pb-3">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{title}</h2>
-          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+          <h2 className="text-[15px] font-semibold tracking-tight text-foreground khmer-safe">{tr(title)}</h2>
+          {description && <p className="mt-0.5 text-xs text-muted-foreground khmer-safe">{tr(description)}</p>}
         </div>
         {actions}
       </div>
@@ -324,10 +326,12 @@ export function Button({
   );
 }
 
-export function Input({ className, ...props }: React.ComponentProps<"input">) {
+export function Input({ className, placeholder, ...props }: React.ComponentProps<"input">) {
+  const { tr } = useAuth();
   return (
     <input
       data-slot="input"
+      placeholder={placeholder ? tr(placeholder) : undefined}
       className={cn(
         "flex h-9 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-1.5 text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:opacity-50",
         className
@@ -399,6 +403,7 @@ export function Select({
   name,
   ...rest
 }: React.ComponentProps<"select"> & { compact?: boolean; searchable?: boolean }) {
+  const { tr } = useAuth();
   const [open, setOpen] = useState(false);
   const [internalVal, setInternalVal] = useState(
     defaultValue !== undefined ? String(defaultValue) : ""
@@ -433,10 +438,11 @@ export function Select({
     return options.filter(
       (o) =>
         o.label.toLowerCase().includes(q) ||
+        tr(o.label).toLowerCase().includes(q) ||
         o.value.toLowerCase().includes(q) ||
         (o.group || "").toLowerCase().includes(q)
     );
-  }, [options, search]);
+  }, [options, search, tr]);
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) return;
@@ -512,7 +518,7 @@ export function Select({
     setSearch("");
   };
 
-  const displayLabel = selectedOption?.label ?? (options[0]?.label || "Select...");
+  const displayLabel = selectedOption ? tr(selectedOption.label) : (options[0] ? tr(options[0].label) : tr("Select..."));
   const isPlaceholder = currentValue === "" && selectedOption?.value === "";
 
   const portal =
@@ -541,15 +547,15 @@ export function Select({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search options..."
-                    className="h-8 w-full rounded-lg border border-input bg-card pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none"
+                    placeholder={tr("Search options...")}
+                    className="h-8 w-full rounded-lg border border-input bg-card pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none khmer-safe"
                   />
                 </div>
               </div>
             )}
             <div className="max-h-64 overflow-y-auto p-1.5 space-y-0.5">
               {filteredOptions.length === 0 ? (
-                <div className="px-3 py-4 text-center text-xs text-muted-foreground">No matching options</div>
+                <div className="px-3 py-4 text-center text-xs text-muted-foreground khmer-safe">{tr("No matching options")}</div>
               ) : (
                 filteredOptions.map((opt, idx) => {
                   const selected = opt.value === currentValue;
@@ -575,7 +581,7 @@ export function Select({
                             : "text-foreground hover:bg-muted/65"
                         )}
                       >
-                        <span className="min-w-0 flex-1 truncate khmer-safe">{opt.label}</span>
+                        <span className="min-w-0 flex-1 truncate khmer-safe">{tr(opt.label)}</span>
                         {selected && <Check className="size-3.5 shrink-0 text-primary" />}
                       </button>
                     </React.Fragment>
@@ -876,8 +882,9 @@ export function Th({
 }) {
   const { tr } = useAuth();
   const alignCls = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
+  const label = typeof children === "string" ? tr(children) : children;
   if (!sortKey || !pager) {
-    return <th className={cn("py-3 px-2", alignCls, className)}>{children}</th>;
+    return <th className={cn("py-3 px-2 khmer-safe", alignCls, className)}>{label}</th>;
   }
   const active = pager.sortKey === sortKey;
   const Icon = active ? (pager.sortDir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
@@ -887,7 +894,7 @@ export function Th({
     ? tr("Sorted ascending — click for descending")
     : tr("Sorted descending — click to clear sort");
   return (
-    <th className={cn("py-3 px-2 select-none", alignCls, className)}>
+    <th className={cn("py-3 px-2 select-none khmer-safe", alignCls, className)}>
       <Tooltip content={tipText} side="top">
         <button
           type="button"
@@ -898,7 +905,7 @@ export function Th({
             active && "text-primary font-bold"
           )}
         >
-          <span>{children}</span>
+          <span>{label}</span>
           <Icon className={cn("size-3 shrink-0", active ? "opacity-100" : "opacity-45")} />
         </button>
       </Tooltip>

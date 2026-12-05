@@ -390,7 +390,7 @@ export default function AppointmentsPage() {
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Book Service Appointment">
         <form onSubmit={handleCreate} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Vehicle*")}</label>
             <Select value={form.vehicle_id} onChange={(e) => setForm({ ...form, vehicle_id: e.target.value })} required>
               <option value="">Select Registered Vehicle...</option>
               {vehicles.map((v) => (

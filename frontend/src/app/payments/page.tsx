@@ -492,11 +492,11 @@ export default function PaymentsPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Physical Cash Counted (USD)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Physical Cash Counted (USD)")}</label>
               <Input type="number" step="0.01" value={closeForm.counted_usd} onChange={(e) => setCloseForm({ ...closeForm, counted_usd: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Physical Cash Counted (KHR)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Physical Cash Counted (KHR)")}</label>
               <Input type="number" step="100" value={closeForm.counted_khr} onChange={(e) => setCloseForm({ ...closeForm, counted_khr: e.target.value })} required />
             </div>
           </div>

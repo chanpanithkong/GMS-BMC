@@ -230,19 +230,19 @@ export default function SparePartsPage() {
         <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">SKU*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("SKU*")}</label>
               <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="FLT-TOY-999" disabled={Boolean(editingId)} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Barcode</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Barcode")}</label>
               <Input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Part Name (EN)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Part Name (EN)*")}</label>
               <Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} required />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Part Name (Khmer)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Part Name (Khmer)")}</label>
               <Input value={form.name_km} onChange={(e) => setForm({ ...form, name_km: e.target.value })} />
             </div>
             <div>
@@ -250,25 +250,25 @@ export default function SparePartsPage() {
               <Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Unit (UOM)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Unit (UOM)")}</label>
               <Select value={form.uom} onChange={(e) => setForm({ ...form, uom: e.target.value })}>
                 {["PCS", "LITER", "SET", "BOTTLE", "METER"].map((u) => <option key={u} value={u}>{u}</option>)}
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Cost (USD)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Initial Cost (USD)")}</label>
               <Input type="number" step="0.01" value={form.wac_cost_usd} onChange={(e) => setForm({ ...form, wac_cost_usd: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Selling Price (USD)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Selling Price (USD)*")}</label>
               <Input type="number" step="0.01" value={form.selling_price_usd} onChange={(e) => setForm({ ...form, selling_price_usd: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Min Stock Alert</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Min Stock Alert")}</label>
               <Input type="number" value={form.min_stock_level} onChange={(e) => setForm({ ...form, min_stock_level: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Opening Qty</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Opening Qty")}</label>
               <Input type="number" value={form.initial_stock_qty} onChange={(e) => setForm({ ...form, initial_stock_qty: e.target.value })} />
             </div>
           </div>

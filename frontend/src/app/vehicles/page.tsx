@@ -355,7 +355,7 @@ export default function VehiclesPage() {
       <Modal open={Boolean(transferTarget)} onClose={() => setTransferTarget(null)} title={`Transfer Ownership — ${transferTarget?.license_plate}`}>
         <form onSubmit={handleTransfer} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">New Customer Owner*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("New Customer Owner*")}</label>
             <Select value={newCustomerId} onChange={(e) => setNewCustomerId(e.target.value)} required>
               <option value="">Select New Owner...</option>
               {customers.map((c) => (
@@ -364,7 +364,7 @@ export default function VehiclesPage() {
             </Select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Transfer Notes</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Transfer Notes")}</label>
             <Input value={transferNotes} onChange={(e) => setTransferNotes(e.target.value)} placeholder="Vehicle sold, history retained" />
           </div>
           <div className="flex justify-end gap-2 pt-2">

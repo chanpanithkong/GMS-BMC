@@ -242,7 +242,7 @@ export default function InspectionsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Vehicle*")}</label>
               <Select
                 value={form.vehicle_id}
                 onChange={(e) => {
@@ -264,7 +264,7 @@ export default function InspectionsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Current Odometer (km)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Current Odometer (km)*")}</label>
               <Input type="number" value={form.odometer_km} onChange={(e) => setForm({ ...form, odometer_km: e.target.value })} required />
             </div>
           </div>
@@ -319,7 +319,7 @@ export default function InspectionsPage() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Fuel Level</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Fuel Level")}</label>
               <Select value={form.fuel_level} onChange={(e) => setForm({ ...form, fuel_level: e.target.value })}>
                 <option value="EMPTY">Empty (E)</option>
                 <option value="QUARTER">1/4</option>
@@ -329,7 +329,7 @@ export default function InspectionsPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Scratches / Damage Notes</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Scratches / Damage Notes")}</label>
               <Input value={form.damage_notes} onChange={(e) => setForm({ ...form, damage_notes: e.target.value })} placeholder="Minor scratch on rear bumper" />
             </div>
             <div>

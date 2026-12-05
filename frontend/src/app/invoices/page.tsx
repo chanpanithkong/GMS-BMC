@@ -340,7 +340,7 @@ export default function InvoicesPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">Payment Method</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Payment Method")}</label>
                 <Select
                   value={payForm.method}
                   onChange={(e) => {
@@ -358,7 +358,7 @@ export default function InvoicesPage() {
                 </Select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">Currency</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Currency")}</label>
                 <Select value={payForm.currency} onChange={(e) => setPayForm({ ...payForm, currency: e.target.value })}>
                   <option value="USD">USD ($)</option>
                   <option value="KHR">KHR (៛)</option>

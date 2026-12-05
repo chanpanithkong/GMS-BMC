@@ -203,7 +203,7 @@ export default function ServicesPage() {
         <form onSubmit={handleCreateOrSave} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Code*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Service Code*")}</label>
               <Input value={form.service_code} onChange={(e) => setForm({ ...form, service_code: e.target.value })} placeholder="SRV-ENG-01" disabled={Boolean(editingId)} required />
             </div>
             <div>
@@ -213,19 +213,19 @@ export default function ServicesPage() {
               </Select>
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Title (EN)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Service Title (EN)*")}</label>
               <Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} required />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Service Title (Khmer)</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Service Title (Khmer)")}</label>
               <Input value={form.name_km} onChange={(e) => setForm({ ...form, name_km: e.target.value })} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Estimated Labor Hours*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Estimated Labor Hours*")}</label>
               <Input type="number" step="0.25" value={form.estimated_hours} onChange={(e) => setForm({ ...form, estimated_hours: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Standard Price (USD)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Standard Price (USD)*")}</label>
               <Input type="number" step="0.01" value={form.standard_price_usd} onChange={(e) => setForm({ ...form, standard_price_usd: e.target.value })} required />
             </div>
           </div>

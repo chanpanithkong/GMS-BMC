@@ -387,7 +387,7 @@ export default function WarrantyPage() {
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Register Manual Warranty">
         <form onSubmit={handleCreate} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Vehicle*")}</label>
             <Select value={form.vehicle_id} onChange={(e) => setForm({ ...form, vehicle_id: e.target.value })} required>
               <option value="">Select Vehicle...</option>
               {vehicles.map((v) => <option key={v.id} value={v.id}>{v.license_plate} — {v.make} {v.model}</option>)}
@@ -418,16 +418,16 @@ export default function WarrantyPage() {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Odometer at Claim (km)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Odometer at Claim (km)*")}</label>
               <Input type="number" value={claimForm.mileage_at_claim} onChange={(e) => setClaimForm({ ...claimForm, mileage_at_claim: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Supplier Claim Ref</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Supplier Claim Ref")}</label>
               <Input value={claimForm.supplier_claim_ref} onChange={(e) => setClaimForm({ ...claimForm, supplier_claim_ref: e.target.value })} placeholder="OEM-RMA-001" />
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Comeback Issue Description*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Comeback Issue Description*")}</label>
             <Input value={claimForm.issue_description} onChange={(e) => setClaimForm({ ...claimForm, issue_description: e.target.value })} required />
           </div>
           <label className="flex items-center gap-2 text-xs text-foreground">

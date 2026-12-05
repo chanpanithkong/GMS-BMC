@@ -191,11 +191,11 @@ export default function MaintenanceRemindersPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Due Date*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Due Date*")}</label>
               <Input type="date" value={addForm.due_date} onChange={(e) => setAddForm({ ...addForm, due_date: e.target.value })} required />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Due Mileage (km)*</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Due Mileage (km)*")}</label>
               <Input type="number" value={addForm.due_mileage_km} onChange={(e) => setAddForm({ ...addForm, due_mileage_km: e.target.value })} required />
             </div>
           </div>

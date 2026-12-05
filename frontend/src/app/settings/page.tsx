@@ -170,7 +170,12 @@ type SettingsTab =
   | "audit";
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <label className="mb-1.5 block text-xs font-medium text-muted-foreground khmer-safe">{children}</label>;
+  const { tr } = useAuth();
+  return (
+    <label className="mb-1.5 block text-xs font-medium text-muted-foreground khmer-safe">
+      {typeof children === "string" ? tr(children) : children}
+    </label>
+  );
 }
 
 function StatusBanner({ tone, message }: { tone: "success" | "danger"; message: string }) {
@@ -191,10 +196,11 @@ function StatusBanner({ tone, message }: { tone: "success" | "danger"; message: 
 }
 
 function TableEmpty({ colSpan, message }: { colSpan: number; message: string }) {
+  const { tr } = useAuth();
   return (
     <tr>
-      <td colSpan={colSpan} className="px-4 py-10 text-center text-xs text-muted-foreground">
-        {message}
+      <td colSpan={colSpan} className="px-4 py-10 text-center text-xs text-muted-foreground khmer-safe">
+        {tr(message)}
       </td>
     </tr>
   );
@@ -1629,9 +1635,9 @@ export default function SettingsPage() {
                   title={tr("Bulk CSV Data Import")}
                   description={tr("Paste CSV rows or load a .csv file to onboard customers or spare parts")}
                   actions={
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm hover:bg-accent">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm hover:bg-accent khmer-safe">
                       <Upload className="size-3.5" />
-                      <span>Load .csv</span>
+                      <span>{tr("Load .csv")}</span>
                       <input
                         type="file"
                         accept=".csv,text/csv"

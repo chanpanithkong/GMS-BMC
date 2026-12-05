@@ -479,7 +479,7 @@ export default function WorkOrdersPage() {
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create New Work Order (Job Card)">
         <form onSubmit={handleCreate} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Vehicle*</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Vehicle*")}</label>
             <Select value={form.vehicle_id} onChange={(e) => setForm({ ...form, vehicle_id: e.target.value })} required>
               <option value="">Select Vehicle...</option>
               {vehicles.map((v) => (
@@ -499,7 +499,7 @@ export default function WorkOrdersPage() {
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Priority</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Priority")}</label>
               <Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
                 <option value="NORMAL">Normal</option>
                 <option value="HIGH">High</option>
@@ -512,7 +512,7 @@ export default function WorkOrdersPage() {
             <Input value={form.customer_complaints} onChange={(e) => setForm({ ...form, customer_complaints: e.target.value })} required />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Labor Service</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Initial Labor Service")}</label>
             <Select value={form.service_id} onChange={(e) => setForm({ ...form, service_id: e.target.value })}>
               <option value="">None (Draft)</option>
               {services.map((s) => (
@@ -522,7 +522,7 @@ export default function WorkOrdersPage() {
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Initial Spare Part</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{tr("Initial Spare Part")}</label>
               <Select value={form.part_id} onChange={(e) => setForm({ ...form, part_id: e.target.value })}>
                 <option value="">None</option>
                 {parts.map((p) => (
@@ -561,7 +561,7 @@ export default function WorkOrdersPage() {
             {can("work_orders", "update") && !selected.is_financially_locked && (
               <div className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-muted/20 p-3 sm:grid-cols-12 text-xs">
                 <div className="sm:col-span-5">
-                  <label className="mb-1 block text-[11px] font-medium text-muted-foreground">Diagnostic Notes (FR-044)</label>
+                  <label className="mb-1 block text-[11px] font-medium text-muted-foreground">{tr("Diagnostic Notes (FR-044)")}</label>
                   <Input value={diagDraft} onChange={(e) => setDiagDraft(e.target.value)} placeholder="Fault codes / technician findings..." />
                 </div>
                 <div className="sm:col-span-2">
@@ -573,7 +573,7 @@ export default function WorkOrdersPage() {
                   </Select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-medium text-muted-foreground">Discount ($)</label>
+                  <label className="mb-1 block text-[11px] font-medium text-muted-foreground">{tr("Discount ($)")}</label>
                   <Input type="number" step="0.01" min="0" value={discountDraft} onChange={(e) => setDiscountDraft(e.target.value)} />
                 </div>
                 <div className="sm:col-span-3 flex items-end">
