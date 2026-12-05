@@ -9,12 +9,25 @@ from app.core.deps import CurrentUser, get_current_user
 from app.core.exceptions import bad_request, not_found
 from app.models.auth import Attachment
 from app.schemas.common import ok
-from app.services.storage_service import load_object, store_object
+from app.services.storage_service import generate_presigned_url, load_object, store_object
 
 router = APIRouter(prefix="/attachments", tags=["Attachments & File Storage (FR-151)"])
 
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 MAX_SIZE_BYTES = 10 * 1024 * 1024
+
+
+def _matches_magic_bytes(ext: str, data: bytes) -> bool:
+    """SEC-004: Verify binary file signature matches declared extension."""
+    if ext in (".jpg", ".jpeg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == ".png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == ".webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if ext == ".pdf":
+        return data.lstrip()[:5] == b"%PDF-"
+    return False
 
 
 @router.get("")
@@ -64,6 +77,8 @@ async def upload_attachment(
     data = await file.read()
     if len(data) == 0 or len(data) > MAX_SIZE_BYTES:
         raise bad_request("ERR_FILE_SIZE", "File must be between 1 byte and 10 MB")
+    if not _matches_magic_bytes(ext, data):
+        raise bad_request("ERR_INVALID_FILE_SIGNATURE", f"File contents do not match {ext} signature (SEC-004)")
 
     obj_key = f"{entity_type.lower()}/{uuid.uuid4().hex}{ext}"
     backend = await store_object(obj_key, data, file.content_type or "application/octet-stream")
@@ -79,6 +94,7 @@ async def upload_attachment(
     )
     db.add(att)
     await db.commit()
+    presigned = generate_presigned_url(obj_key, 900) if backend == "MINIO" else None
     return ok(
         {
             "id": str(att.id),
@@ -86,6 +102,31 @@ async def upload_attachment(
             "size_bytes": att.size_bytes,
             "storage_backend": backend,
             "url": f"/api/v1/attachments/{att.id}/file",
+            "presigned_url": presigned or f"/api/v1/attachments/{att.id}/file",
+            "expires_in_seconds": 900,
+        }
+    )
+
+
+@router.get("/{attachment_id}/presigned")
+async def get_presigned_attachment_url(
+    attachment_id: uuid.UUID,
+    expires_seconds: int = 900,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """SEC-005: Issue a time-limited (default 15-min) presigned object URL."""
+    att = (await db.execute(select(Attachment).where(Attachment.id == attachment_id))).scalar_one_or_none()
+    if not att:
+        raise not_found("Attachment")
+    ttl = max(60, min(3600, expires_seconds))
+    presigned = generate_presigned_url(att.object_key, ttl) if att.storage_backend == "MINIO" else None
+    return ok(
+        {
+            "id": str(att.id),
+            "storage_backend": att.storage_backend,
+            "presigned_url": presigned or f"/api/v1/attachments/{att.id}/file",
+            "expires_in_seconds": ttl,
         }
     )
 

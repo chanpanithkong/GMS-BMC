@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { FileDown, CreditCard, Ban, Plus, ShoppingBag, Trash2, Send, Search, FileMinus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
+import { useBarcodeScanner } from "@/lib/use-barcode-scanner";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface InvoiceRow {
@@ -28,6 +29,7 @@ interface CustomerOpt {
 interface PartOpt {
   id: string;
   sku: string;
+  barcode?: string;
   name_en: string;
   selling_price_usd: number;
 }
@@ -149,6 +151,33 @@ export default function InvoicesPage() {
     setCounterPartId("");
     setCounterQty("1");
   };
+
+  useBarcodeScanner((code) => {
+    const clean = code.trim().toLowerCase();
+    const pt = parts.find(
+      (p) => (p.barcode && p.barcode.toLowerCase() === clean) || p.sku.toLowerCase() === clean
+    );
+    if (!pt) {
+      setErr(`${tr("Barcode / SKU not found")}: ${code}`);
+      return;
+    }
+    setErr("");
+    setCounterItems((prev) => {
+      const idx = prev.findIndex((x) => x.spare_part_id === pt.id);
+      if (idx >= 0) {
+        return prev.map((x, i) => (i === idx ? { ...x, quantity: x.quantity + 1 } : x));
+      }
+      return [
+        ...prev,
+        {
+          spare_part_id: pt.id,
+          description_en: `${pt.sku} — ${pt.name_en}`,
+          quantity: 1,
+          unit_price_usd: pt.selling_price_usd,
+        },
+      ];
+    });
+  }, counterOpen);
 
   const handleCounterCreate = async (e: React.FormEvent) => {
     e.preventDefault();

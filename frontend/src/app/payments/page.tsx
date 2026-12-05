@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Calculator, CheckCircle, Ban } from "lucide-react";
+import { Calculator, CheckCircle, Ban, FileDown } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { apiFetch, formatKHRDirect, formatUSD } from "@/lib/api";
+import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface PaymentRow {
@@ -282,7 +282,15 @@ export default function PaymentsPage() {
                   <td className="py-3 px-2 text-xs">{formatUSD(c.counted_usd)} / {formatKHRDirect(c.counted_khr)}</td>
                   <td className="py-3 px-2 font-bold">{formatUSD(c.variance_usd)}</td>
                   <td className="py-3 px-2"><Badge tone={statusTone(c.status)}>{c.status.replaceAll("_", " ")}</Badge></td>
-                  <td className="py-3 px-2 text-right">
+                  <td className="py-3 px-2 text-right space-x-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      tooltip={tr("Download Cash Closing Report PDF")}
+                      onClick={() => downloadFile(`/cash-closings/${c.id}/pdf`, `${c.closing_no}.pdf`)}
+                    >
+                      <FileDown className="h-3.5 w-3.5" /> PDF
+                    </Button>
                     {c.status === "PENDING_SUPERVISOR_APPROVAL" && can("payments", "approve") && (
                       <Button size="sm" variant="secondary" onClick={() => approveClosing(c.id)}>
                         <CheckCircle className="h-3.5 w-3.5" /> {tr("Approve Variance")}

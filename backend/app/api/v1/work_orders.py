@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.deps import CurrentUser, get_client_ip, require_permission, resolve_branch_id
 from app.core.exceptions import bad_request, conflict, forbidden, not_found, unprocessable
 from app.core.security import round_usd
 from app.models.crm import Vehicle
@@ -252,11 +252,14 @@ async def _get_wo_full(db: AsyncSession, wo_id: uuid.UUID) -> WorkOrder:
 
 @router.get("")
 async def list_work_orders(
+    request: Request,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    branch_id: Optional[uuid.UUID] = None,
     current_user: CurrentUser = Depends(require_permission("work_orders", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     stmt = (
         select(WorkOrder)
         .options(
@@ -268,6 +271,8 @@ async def list_work_orders(
         )
         .order_by(WorkOrder.created_at.desc())
     )
+    if active_branch:
+        stmt = stmt.where(WorkOrder.branch_id == active_branch)
     if status:
         stmt = stmt.where(WorkOrder.status == status.upper())
     wos = (await db.execute(stmt)).scalars().all()
@@ -791,8 +796,26 @@ async def transition_work_order_status(
                     )
 
     # BR-007 & AC-009: Mandatory Quality Control sign-off before READY_FOR_PICKUP or DELIVERED
+    # Exception: Express Lube Mode permits self-QC by Senior Mechanic / Service Advisor / Supervisor
+    now = datetime.now(timezone.utc)
     if new_status in ("READY_FOR_PICKUP", "DELIVERED") and wo.qc_passed_by is None:
-        raise unprocessable("ERR_QC_REQUIRED", "Quality Control sign-off by Workshop Supervisor is mandatory before pickup or delivery (BR-007)")
+        settings = await get_system_settings(db)
+        all_tasks_done = all(s.task_status == "COMPLETED" for s in wo.services)
+        if settings.express_lube_mode and all_tasks_done and current_user.role_code in (
+            "MECHANIC",
+            "WORKSHOP_SUPERVISOR",
+            "SERVICE_ADVISOR",
+            "GENERAL_MANAGER",
+            "GARAGE_OWNER",
+            "SUPER_ADMIN",
+        ):
+            wo.qc_passed_by = current_user.id
+            wo.qc_passed_at = now
+        else:
+            raise unprocessable(
+                "ERR_QC_REQUIRED",
+                "Quality Control sign-off by Workshop Supervisor is mandatory before pickup or delivery (BR-007)",
+            )
 
     # FR-057 & BR-BIL-04: Require paid invoice OR authorized credit before delivery
     if new_status == "DELIVERED" and not wo.credit_authorized:

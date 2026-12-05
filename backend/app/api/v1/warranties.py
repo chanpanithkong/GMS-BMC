@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.deps import CurrentUser, get_client_ip, require_permission, resolve_branch_id
 from app.core.exceptions import bad_request, not_found
 from app.models.crm import Appointment, Customer, Vehicle
 from app.models.finance import Notification, NotificationLog
@@ -76,16 +76,21 @@ def _effective_status(w: Warranty) -> str:
 
 @router.get("/warranties")
 async def list_warranties(
+    request: Request,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    branch_id: Optional[uuid.UUID] = None,
     current_user: CurrentUser = Depends(require_permission("warranty", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     stmt = (
         select(Warranty)
         .options(selectinload(Warranty.vehicle), selectinload(Warranty.customer), selectinload(Warranty.claims))
         .order_by(Warranty.start_date.desc())
     )
+    if active_branch:
+        stmt = stmt.where(Warranty.branch_id == active_branch)
     rows = (await db.execute(stmt)).scalars().all()
     ql = (q or "").strip().lower()
     data = []

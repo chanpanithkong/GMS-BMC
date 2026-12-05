@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.deps import CurrentUser, get_client_ip, require_permission, resolve_branch_id
 from app.core.exceptions import bad_request, conflict, not_found, unprocessable
 from app.core.security import round_usd, to_khr
 from app.models.crm import Customer
@@ -81,16 +81,21 @@ class VoidPaymentRequest(BaseModel):
 
 @router.get("/invoices")
 async def list_invoices(
+    request: Request,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    branch_id: Optional[uuid.UUID] = None,
     current_user: CurrentUser = Depends(require_permission("invoices", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     stmt = (
         select(Invoice)
         .options(selectinload(Invoice.customer), selectinload(Invoice.items), selectinload(Invoice.payments))
         .order_by(Invoice.created_at.desc())
     )
+    if active_branch:
+        stmt = stmt.where(Invoice.branch_id == active_branch)
     if status:
         stmt = stmt.where(Invoice.status == status.upper())
     invs = (await db.execute(stmt)).scalars().all()

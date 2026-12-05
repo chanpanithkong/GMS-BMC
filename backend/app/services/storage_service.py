@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 import hashlib
 import hmac
-import os
 from pathlib import Path
+from urllib.parse import quote
 import httpx
 
 from app.core.config import get_settings
@@ -84,3 +84,36 @@ async def load_object(object_key: str, storage_backend: str) -> bytes | None:
     if path.exists():
         return path.read_bytes()
     return None
+
+
+def generate_presigned_url(object_key: str, expires_seconds: int = 900) -> str | None:
+    """SEC-005: Generate a 15-minute AWS SigV4 presigned GET URL for MinIO/S3 objects."""
+    s = get_settings()
+    if not (s.MINIO_ENDPOINT and s.MINIO_ACCESS_KEY and s.MINIO_SECRET_KEY):
+        return None
+    scheme = "https" if s.MINIO_ENDPOINT.startswith("https://") else "http"
+    host = s.MINIO_ENDPOINT.replace("http://", "").replace("https://", "").rstrip("/")
+    now = datetime.now(timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    scope = f"{date_stamp}/{REGION}/s3/aws4_request"
+    canonical_uri = f"/{BUCKET}/{object_key.lstrip('/')}"
+    credential = f"{s.MINIO_ACCESS_KEY}/{scope}"
+    query_params = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", credential),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(expires_seconds)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    canonical_qs = "&".join(f"{k}={quote(v, safe='')}" for k, v in sorted(query_params))
+    canonical_headers = f"host:{host}\n"
+    canonical_req = f"GET\n{canonical_uri}\n{canonical_qs}\n{canonical_headers}\nhost\nUNSIGNED-PAYLOAD"
+    str_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(canonical_req.encode('utf-8')).hexdigest()}"
+
+    k_date = _sign(("AWS4" + s.MINIO_SECRET_KEY).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, REGION)
+    k_svc = _sign(k_region, "s3")
+    k_sign = _sign(k_svc, "aws4_request")
+    sig = hmac.new(k_sign, str_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{scheme}://{host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"

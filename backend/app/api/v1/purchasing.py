@@ -51,6 +51,13 @@ class PRCreateRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class PRConvertRequest(BaseModel):
+    supplier_id: uuid.UUID
+    warehouse_id: Optional[uuid.UUID] = None
+    unit_cost_usd: Optional[Decimal] = Field(default=None, ge=0)
+    expected_date: Optional[date] = None
+
+
 class POItemInput(BaseModel):
     part_id: uuid.UUID
     qty: Decimal = Field(..., gt=0)
@@ -260,8 +267,30 @@ async def list_prs(
     current_user: CurrentUser = Depends(require_permission("purchasing", "view")),
     db: AsyncSession = Depends(get_db),
 ):
-    prs = (await db.execute(select(PurchaseRequisition).order_by(PurchaseRequisition.created_at.desc()))).scalars().all()
-    return ok([{"id": str(p.id), "pr_number": p.pr_number, "spare_part_id": str(p.spare_part_id), "requested_qty": float(p.requested_qty), "status": p.status, "notes": p.notes} for p in prs])
+    stmt = (
+        select(PurchaseRequisition, SparePart)
+        .join(SparePart, SparePart.id == PurchaseRequisition.spare_part_id)
+        .order_by(PurchaseRequisition.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).all()
+    return ok(
+        [
+            {
+                "id": str(p.id),
+                "pr_number": p.pr_number,
+                "spare_part_id": str(p.spare_part_id),
+                "spare_part_sku": sp.sku,
+                "spare_part_name": sp.name_en,
+                "uom": sp.uom,
+                "wac_cost_usd": float(sp.wac_cost_usd),
+                "requested_qty": float(p.requested_qty),
+                "status": p.status,
+                "notes": p.notes,
+                "created_at": p.created_at.isoformat(),
+            }
+            for p, sp in rows
+        ]
+    )
 
 
 @router.post("/purchase-requisitions", status_code=201)
@@ -270,11 +299,69 @@ async def create_pr(
     current_user: CurrentUser = Depends(require_permission("purchasing", "create")),
     db: AsyncSession = Depends(get_db),
 ):
+    sp = (await db.execute(select(SparePart).where(SparePart.id == payload.spare_part_id))).scalar_one_or_none()
+    if not sp:
+        raise not_found("Spare Part")
     pr_no = await next_document_number(db, "PR")
     pr = PurchaseRequisition(pr_number=pr_no, spare_part_id=payload.spare_part_id, requested_qty=payload.requested_qty, notes=payload.notes, created_by=current_user.id)
     db.add(pr)
     await db.commit()
     return ok({"id": str(pr.id), "pr_number": pr_no})
+
+
+@router.post("/purchase-requisitions/{pr_id}/convert-to-po", status_code=201)
+async def convert_pr_to_po(
+    pr_id: uuid.UUID,
+    payload: PRConvertRequest,
+    current_user: CurrentUser = Depends(require_permission("purchasing", "create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-039: Convert an open Purchase Requisition into a Draft Purchase Order."""
+    pr = (await db.execute(select(PurchaseRequisition).where(PurchaseRequisition.id == pr_id))).scalar_one_or_none()
+    if not pr:
+        raise not_found("Purchase Requisition")
+    if pr.status == "CONVERTED":
+        raise bad_request("ERR_ALREADY_CONVERTED", "Purchase Requisition already converted to a Purchase Order")
+    sp = (await db.execute(select(SparePart).where(SparePart.id == pr.spare_part_id))).scalar_one_or_none()
+    if not sp:
+        raise not_found("Spare Part")
+
+    wh_id = payload.warehouse_id
+    if not wh_id:
+        wh = (await db.execute(select(Warehouse).where(Warehouse.is_default == True))).scalar_one_or_none()
+        if not wh:
+            wh = (await db.execute(select(Warehouse).limit(1))).scalar_one_or_none()
+        if not wh:
+            raise not_found("Warehouse")
+        wh_id = wh.id
+
+    unit_cost = payload.unit_cost_usd if payload.unit_cost_usd is not None else sp.wac_cost_usd
+    line_tot = round_usd(pr.requested_qty * unit_cost)
+    po_no = await next_document_number(db, "PO")
+    po = PurchaseOrder(
+        po_number=po_no,
+        supplier_id=payload.supplier_id,
+        warehouse_id=wh_id,
+        expected_date=payload.expected_date,
+        status="DRAFT",
+        total_amount_usd=line_tot,
+        notes=f"Converted from {pr.pr_number}" + (f": {pr.notes}" if pr.notes else ""),
+        created_by=current_user.id,
+    )
+    db.add(po)
+    await db.flush()
+    db.add(
+        PurchaseOrderItem(
+            purchase_order_id=po.id,
+            spare_part_id=sp.id,
+            ordered_qty=pr.requested_qty,
+            unit_cost_usd=unit_cost,
+            line_total_usd=line_tot,
+        )
+    )
+    pr.status = "CONVERTED"
+    await db.commit()
+    return ok({"id": str(po.id), "po_number": po_no, "pr_number": pr.pr_number})
 
 
 @router.get("/purchase-orders")

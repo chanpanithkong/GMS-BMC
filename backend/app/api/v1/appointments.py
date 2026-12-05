@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.deps import CurrentUser, get_client_ip, require_permission, resolve_branch_id
 from app.core.exceptions import bad_request, conflict, not_found, unprocessable
 from app.models.crm import Appointment, Customer, Vehicle
 from app.models.finance import NotificationLog
@@ -53,18 +53,23 @@ class CancelRequest(BaseModel):
 
 @router.get("")
 async def list_appointments(
+    request: Request,
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     advisor_id: Optional[uuid.UUID] = None,
     status: Optional[str] = None,
+    branch_id: Optional[uuid.UUID] = None,
     current_user: CurrentUser = Depends(require_permission("appointments", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     stmt = (
         select(Appointment)
         .options(selectinload(Appointment.customer), selectinload(Appointment.vehicle))
         .order_by(Appointment.scheduled_start.asc())
     )
+    if active_branch:
+        stmt = stmt.where(Appointment.branch_id == active_branch)
     if start:
         stmt = stmt.where(Appointment.scheduled_start >= start)
     if end:

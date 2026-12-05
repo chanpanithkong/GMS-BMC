@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 
 export function cn(...inputs: ClassValue[]) {
@@ -337,17 +337,304 @@ export function Input({ className, ...props }: React.ComponentProps<"input">) {
   );
 }
 
-export function Select({ className, children, ...props }: React.ComponentProps<"select">) {
+interface ParsedOption {
+  value: string;
+  label: string;
+  disabled: boolean;
+  group?: string;
+}
+
+function flattenNodeText(node: React.ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(flattenNodeText).join("");
+  if (React.isValidElement(node)) {
+    return flattenNodeText((node.props as { children?: React.ReactNode })?.children);
+  }
+  return "";
+}
+
+function extractSelectOptions(children: React.ReactNode, group?: string): ParsedOption[] {
+  const out: ParsedOption[] = [];
+  React.Children.forEach(children, (child) => {
+    if (!React.isValidElement(child)) return;
+    const props = (child.props ?? {}) as {
+      value?: string | number;
+      label?: string;
+      disabled?: boolean;
+      children?: React.ReactNode;
+    };
+    if (child.type === React.Fragment) {
+      out.push(...extractSelectOptions(props.children, group));
+    } else if (child.type === "optgroup") {
+      out.push(...extractSelectOptions(props.children, props.label || group));
+    } else if (child.type === "option") {
+      const text = flattenNodeText(props.children);
+      const val = props.value !== undefined ? String(props.value) : text;
+      out.push({
+        value: val,
+        label: text || val,
+        disabled: Boolean(props.disabled),
+        group,
+      });
+    } else if (props.children) {
+      out.push(...extractSelectOptions(props.children, group));
+    }
+  });
+  return out;
+}
+
+export function Select({
+  className,
+  children,
+  value,
+  defaultValue,
+  onChange,
+  disabled,
+  required,
+  compact = false,
+  searchable,
+  "aria-label": ariaLabel,
+  id,
+  name,
+  ...rest
+}: React.ComponentProps<"select"> & { compact?: boolean; searchable?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [internalVal, setInternalVal] = useState(
+    defaultValue !== undefined ? String(defaultValue) : ""
+  );
+  const [search, setSearch] = useState("");
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; ready: boolean }>({
+    top: 0,
+    left: 0,
+    width: 180,
+    ready: false,
+  });
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const options = useMemo(() => extractSelectOptions(children), [children]);
+  const isControlled = value !== undefined;
+  const currentValue = isControlled
+    ? String(value ?? "")
+    : internalVal || (options[0]?.value ?? "");
+
+  const selectedOption = useMemo(
+    () => options.find((o) => o.value === currentValue) ?? null,
+    [options, currentValue]
+  );
+
+  const showSearch = searchable ?? options.length >= 8;
+  const filteredOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q) ||
+        (o.group || "").toLowerCase().includes(q)
+    );
+  }, [options, search]);
+
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const minW = compact ? Math.max(rect.width, 96) : Math.max(rect.width, 200);
+    const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
+    const estHeight = Math.min(options.length * 36 + (showSearch ? 52 : 16), 300);
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const openUp = spaceBelow < Math.min(estHeight, 220) && spaceAbove > spaceBelow;
+    const menuHeight = menuRef.current?.getBoundingClientRect().height ?? estHeight;
+    const top = openUp
+      ? Math.max(8, rect.top - menuHeight - 6)
+      : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 6);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    setCoords({ top, left, width, ready: true });
+  }, [compact, options.length, showSearch]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    updatePosition();
+    const raf = window.requestAnimationFrame(() => {
+      updatePosition();
+      if (showSearch) searchRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, updatePosition, showSearch, filteredOptions.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.target instanceof Node && menuRef.current?.contains(e.target)) return;
+      updatePosition();
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [open, updatePosition]);
+
+  const handleSelect = (nextVal: string) => {
+    if (!isControlled) setInternalVal(nextVal);
+    if (onChange) {
+      const syntheticEvent = {
+        target: { value: nextVal, name: name || "", id: id || "" },
+        currentTarget: { value: nextVal, name: name || "", id: id || "" },
+      } as unknown as React.ChangeEvent<HTMLSelectElement>;
+      onChange(syntheticEvent);
+    }
+    setOpen(false);
+    setSearch("");
+  };
+
+  const displayLabel = selectedOption?.label ?? (options[0]?.label || "Select...");
+  const isPlaceholder = currentValue === "" && selectedOption?.value === "";
+
+  const portal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            aria-label={ariaLabel || name || "Options"}
+            style={{
+              top: coords.top,
+              left: coords.left,
+              width: coords.width,
+            }}
+            className={cn(
+              "fixed z-[130] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl transition-opacity duration-75",
+              coords.ready ? "opacity-100" : "opacity-0"
+            )}
+          >
+            {showSearch && (
+              <div className="border-b border-border bg-muted/30 p-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search options..."
+                    className="h-8 w-full rounded-lg border border-input bg-card pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+            <div className="max-h-64 overflow-y-auto p-1.5 space-y-0.5">
+              {filteredOptions.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-muted-foreground">No matching options</div>
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const selected = opt.value === currentValue;
+                  const showGroup = opt.group && (idx === 0 || filteredOptions[idx - 1]?.group !== opt.group);
+                  return (
+                    <React.Fragment key={`${opt.value}-${idx}`}>
+                      {showGroup && (
+                        <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          {opt.group}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        disabled={opt.disabled}
+                        onClick={() => !opt.disabled && handleSelect(opt.value)}
+                        className={cn(
+                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                          compact ? "text-xs py-1.5" : "text-xs sm:text-[13px]",
+                          selected
+                            ? "bg-accent text-accent-foreground font-semibold"
+                            : "text-foreground hover:bg-muted/65"
+                        )}
+                      >
+                        <span className="min-w-0 flex-1 truncate khmer-safe">{opt.label}</span>
+                        {selected && <Check className="size-3.5 shrink-0 text-primary" />}
+                      </button>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <div className={cn("relative w-full", className)}>
-      <select
+      {required && (
+        <select
+          tabIndex={-1}
+          aria-hidden="true"
+          name={name}
+          required={required}
+          value={currentValue}
+          onChange={() => {}}
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+        >
+          {children}
+        </select>
+      )}
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         data-slot="select"
-        className="block h-9 w-full cursor-pointer appearance-none rounded-lg border border-input bg-card pl-3 pr-8 text-sm text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:opacity-50"
-        {...props}
+        onClick={() => {
+          if (disabled) return;
+          setSearch("");
+          setOpen((v) => !v);
+        }}
+        className={cn(
+          "relative z-10 flex w-full cursor-pointer items-center justify-between gap-2 border border-input bg-card text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+          compact ? "h-7 rounded-md pl-2.5 pr-2 text-xs" : "h-9 rounded-lg px-3 text-sm",
+          open && "border-ring ring-2 ring-ring/25",
+          isPlaceholder ? "text-muted-foreground" : "text-foreground"
+        )}
+        {...(rest as React.ButtonHTMLAttributes<HTMLButtonElement>)}
       >
-        {children}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate khmer-safe">{displayLabel}</span>
+        <ChevronDown
+          className={cn(
+            "shrink-0 text-muted-foreground transition-transform duration-150",
+            compact ? "size-3" : "size-4",
+            open && "rotate-180 text-foreground"
+          )}
+        />
+      </button>
+      {portal}
     </div>
   );
 }
@@ -646,29 +933,29 @@ export function PaginationBar({
       </span>
       <div className="flex items-center gap-2">
         {onPageSizeChange && (
-          <label className="flex items-center gap-1.5 khmer-safe">
+          <div className="flex items-center gap-1.5 khmer-safe">
             <span>{tr("Rows")}:</span>
             <Tooltip content={tr("Rows per page")} side="top">
-              <div className="relative">
-                <select
+              <div className="w-[68px]">
+                <Select
+                  compact
+                  searchable={false}
                   aria-label={tr("Rows per page")}
-                  value={pageSize}
+                  value={String(pageSize)}
                   onChange={(e) => {
                     onPageSizeChange(Number(e.target.value));
                     onPageChange(1);
                   }}
-                  className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-background pl-2 pr-6 text-xs text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:outline-none"
                 >
                   {[10, 25, 50].map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
                   ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
+                </Select>
               </div>
             </Tooltip>
-          </label>
+          </div>
         )}
         <span className="tabular-nums khmer-safe">
           {tr("Page")} {page} {tr("of")} {totalPages}

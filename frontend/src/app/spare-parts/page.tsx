@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Barcode, Pencil } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, formatUSD } from "@/lib/api";
+import { useBarcodeScanner } from "@/lib/use-barcode-scanner";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, Th, usePagination } from "@/components/ui";
 
 interface PartRow {
@@ -55,6 +56,10 @@ export default function SparePartsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useBarcodeScanner((code) => {
+    setQ(code);
+  }, !open);
 
   const handleCreateOrSave = async (e: React.FormEvent) => {
     e.preventDefault();

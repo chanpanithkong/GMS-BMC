@@ -58,6 +58,8 @@ export default function InspectionsPage() {
   const [form, setForm] = useState({
     vehicle_id: "",
     odometer_km: "",
+    odometer_override: false,
+    odometer_override_note: "",
     fuel_level: "HALF",
     damage_notes: "",
     photo_url: "",
@@ -114,6 +116,8 @@ export default function InspectionsPage() {
         body: JSON.stringify({
           vehicle_id: form.vehicle_id,
           odometer_km: Number(form.odometer_km),
+          odometer_override: form.odometer_override,
+          odometer_override_note: form.odometer_override ? form.odometer_override_note.trim() : undefined,
           fuel_level: form.fuel_level,
           checklist_results: checklist,
           damage_notes: form.damage_notes,
@@ -264,6 +268,26 @@ export default function InspectionsPage() {
               <Input type="number" value={form.odometer_km} onChange={(e) => setForm({ ...form, odometer_km: e.target.value })} required />
             </div>
           </div>
+
+          <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.odometer_override}
+                onChange={(e) => setForm({ ...form, odometer_override: e.target.checked })}
+              />
+              <span>{tr("Odometer Cluster Replaced / Reset Override (BR-015)")}</span>
+            </label>
+            {form.odometer_override && (
+              <Input
+                placeholder={tr("Mandatory supervisor override note (e.g. Instrument cluster replaced under warranty)")}
+                value={form.odometer_override_note}
+                onChange={(e) => setForm({ ...form, odometer_override_note: e.target.value })}
+                required
+              />
+            )}
+          </div>
+          {err && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {Object.keys(checklist).map((cp) => (

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, FileDown, CheckCircle2, Wrench, RefreshCw, XCircle } from "lucide-react";
+import { Plus, FileDown, CheckCircle2, Wrench, RefreshCw, XCircle, History } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatKHRDirect, formatUSD } from "@/lib/api";
@@ -30,6 +30,22 @@ interface QuotationRow {
   items?: QuotationItemRow[];
   created_at: string;
 }
+interface QuotationRevRow {
+  id: string;
+  quotation_no: string;
+  revision_no: number;
+  status: string;
+  subtotal_usd: number;
+  discount_usd: number;
+  tax_amount_usd: number;
+  grand_total_usd: number;
+  grand_total_khr: number;
+  notes?: string | null;
+  approved_by_name?: string | null;
+  created_at: string;
+  items: (QuotationItemRow & { id?: string; line_total_usd?: number })[];
+}
+
 interface VehicleOpt {
   id: string;
   customer_id: string;
@@ -52,6 +68,12 @@ export default function QuotationsPage() {
   const [services, setServices] = useState<ServiceOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ vehicle_id: "", service_id: "", discount_usd: "0", notes: "" });
+  const [revChain, setRevChain] = useState<QuotationRevRow[] | null>(null);
+
+  const openRevisions = async (q: QuotationRow) => {
+    const data = await apiFetch<QuotationRevRow[]>(`/quotations/${q.id}/revisions`);
+    setRevChain(data);
+  };
 
   const load = useCallback(async () => {
     const [qts, vehs, srvs] = await Promise.all([
@@ -182,6 +204,9 @@ export default function QuotationsPage() {
                 <td className="py-3 px-2 font-medium text-emerald-700">{formatKHRDirect(q.grand_total_khr)}</td>
                 <td className="py-3 px-2"><Badge tone={statusTone(q.status)}>{q.status}</Badge></td>
                 <td className="py-3 px-2 text-right space-x-1.5">
+                  <Button size="sm" variant="outline" tooltip={tr("Compare Revisions")} onClick={() => openRevisions(q)}>
+                    <History className="h-3.5 w-3.5" /> {tr("History")}
+                  </Button>
                   <Button size="sm" variant="outline" tooltip={tr("Download Quotation PDF")} onClick={() => downloadFile(`/quotations/${q.id}/pdf`, `${q.quotation_no}.pdf`)}>
                     <FileDown className="h-3.5 w-3.5" /> PDF
                   </Button>
@@ -235,6 +260,48 @@ export default function QuotationsPage() {
             <Button type="submit" variant="secondary">Generate Quotation</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(revChain)} onClose={() => setRevChain(null)} title={tr("Quotation Revision Comparison")} maxWidth="max-w-4xl">
+        {revChain && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {revChain.map((rev) => (
+              <Card key={rev.id} className="p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-mono text-sm font-bold text-foreground">{rev.quotation_no}</div>
+                    <div className="text-[11px] text-muted-foreground">{new Date(rev.created_at).toLocaleString()}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone="indigo">Rev {rev.revision_no}</Badge>
+                    <Badge tone={statusTone(rev.status)}>{rev.status}</Badge>
+                  </div>
+                </div>
+                <div className="divide-y divide-border rounded-lg border border-border text-xs">
+                  {rev.items.map((it, idx) => (
+                    <div key={it.id || idx} className="flex items-center justify-between px-3 py-2">
+                      <div>
+                        <span className="font-medium text-foreground">{it.description_en}</span>
+                        <span className="ml-1.5 text-muted-foreground">x{it.quantity}</span>
+                      </div>
+                      <span className="font-mono font-semibold">{formatUSD(it.line_total_usd ?? it.quantity * it.unit_price_usd)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1 rounded-lg bg-muted/35 p-3 text-xs">
+                  <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span className="font-mono">{formatUSD(rev.subtotal_usd)}</span></div>
+                  <div className="flex justify-between text-muted-foreground"><span>Discount</span><span className="font-mono">-{formatUSD(rev.discount_usd)}</span></div>
+                  <div className="flex justify-between text-muted-foreground"><span>VAT</span><span className="font-mono">{formatUSD(rev.tax_amount_usd)}</span></div>
+                  <div className="flex justify-between border-t border-border pt-1 font-bold text-foreground">
+                    <span>Grand Total</span>
+                    <span className="font-mono">{formatUSD(rev.grand_total_usd)} · {formatKHRDirect(rev.grand_total_khr)}</span>
+                  </div>
+                </div>
+                {rev.notes && <div className="text-xs text-muted-foreground">{tr("Notes")}: {rev.notes}</div>}
+              </Card>
+            ))}
+          </div>
+        )}
       </Modal>
     </div>
   );

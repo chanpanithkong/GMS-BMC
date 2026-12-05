@@ -42,6 +42,34 @@ services:
       TZ: Asia/Phnom_Penh
     ports:
       - "8000:8000"
+    volumes:
+      - pg_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pg_backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-gms_prod}
+      PGUSER: ${POSTGRES_USER:-gms_app}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-gms_secure_password_2026}
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - pg_backups:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /backups
+        while true; do
+          TS=$$(date +%Y%m%d_%H%M%S)
+          pg_dump -Fc | gzip > "/backups/gms_prod_$$TS.dump.gz" || true
+          find /backups -name "gms_prod_*.dump.gz" -mtime +14 -delete || true
+          sleep 86400
+        done
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,3 +103,4 @@ services:
 volumes:
   pg_data:
   minio_data:
+  pg_backups:

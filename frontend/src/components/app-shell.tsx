@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Building2,
+  Check,
   LayoutDashboard,
   Users,
   Car,
@@ -40,7 +42,7 @@ import {
   Coins,
   Clock,
 } from "lucide-react";
-import { useAuth } from "@/components/auth-provider";
+import { type BranchOption, useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
 import { cn, Modal, Tooltip } from "@/components/ui";
 
@@ -212,6 +214,26 @@ interface AlertItem {
   href: string;
 }
 
+function useDismissPopover(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+  return ref;
+}
+
 function NotificationsDropdown({
   tr,
   can,
@@ -224,6 +246,7 @@ function NotificationsDropdown({
   const [open, setOpen] = useState(false);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [readIds, setReadIds] = useState<Record<string, boolean>>({});
+  const containerRef = useDismissPopover(open, React.useCallback(() => setOpen(false), []));
 
   const loadAlerts = React.useCallback(async () => {
     const collected: AlertItem[] = [];
@@ -335,7 +358,7 @@ function NotificationsDropdown({
   };
 
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
       <Tooltip
         content={unreadCount > 0 ? `${unreadCount} ${tr("unread notifications")}` : tr("Notifications")}
         side="bottom"
@@ -365,7 +388,6 @@ function NotificationsDropdown({
 
       {open && (
         <div
-          onMouseLeave={() => setOpen(false)}
           className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
         >
           <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
@@ -431,6 +453,161 @@ function NotificationsDropdown({
   );
 }
 
+function BranchSwitcher({
+  branches,
+  activeBranchId,
+  lang,
+  onChange,
+  tr,
+}: {
+  branches: BranchOption[];
+  activeBranchId: string;
+  lang: string;
+  onChange: (id: string) => void;
+  tr: (key: string) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useDismissPopover(open, React.useCallback(() => setOpen(false), []));
+
+  const selected = branches.find((b) => b.id === activeBranchId) ?? null;
+  const branchName = (b: BranchOption) => (lang === "km" && b.name_km ? b.name_km : b.name_en);
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <Tooltip content={tr("Switch Active Branch Filter")} side="bottom">
+        <button
+          type="button"
+          aria-label="Active Branch"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className={cn(
+            CONTROL,
+            "inline-flex cursor-pointer items-center gap-2 px-3 text-xs font-medium transition-colors hover:bg-accent/60 hover:border-primary/35",
+            open && "border-primary/40 bg-accent/60",
+            selected && "border-primary/30 bg-accent/40 text-foreground"
+          )}
+        >
+          <Building2 className={cn("size-3.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
+          {selected ? (
+            <>
+              <span className="rounded-md bg-primary/12 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                {selected.code}
+              </span>
+              <span className="hidden max-w-28 truncate font-medium text-foreground khmer-safe xl:inline">
+                {branchName(selected)}
+              </span>
+            </>
+          ) : (
+            <span className="hidden truncate text-foreground khmer-safe md:inline">{tr("All Branches")}</span>
+          )}
+          <ChevronDown
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              open && "rotate-180 text-foreground"
+            )}
+          />
+        </button>
+      </Tooltip>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={tr("Active Branch")}
+          className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
+        >
+          <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-semibold text-foreground khmer-safe">{tr("Active Branch Scope")}</p>
+              <p className="text-[11px] text-muted-foreground khmer-safe">{tr("Filter metrics, bays & orders")}</p>
+            </div>
+            <span className="rounded-full bg-card px-2 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground ring-1 ring-border">
+              {branches.length}
+            </span>
+          </div>
+
+          <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+            <button
+              type="button"
+              role="option"
+              aria-selected={!activeBranchId}
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                !activeBranchId
+                  ? "bg-accent text-accent-foreground font-semibold"
+                  : "text-foreground hover:bg-muted/60"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-card text-muted-foreground">
+                  <Building2 className="size-3.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium khmer-safe">{tr("All Branches")}</span>
+                  <span className="block truncate text-[11px] font-normal text-muted-foreground khmer-safe">
+                    {tr("Combined multi-branch overview")}
+                  </span>
+                </span>
+              </span>
+              {!activeBranchId && <Check className="size-4 shrink-0 text-primary" />}
+            </button>
+
+            <div className="my-1 h-px bg-border" />
+
+            {branches.map((b) => {
+              const isSelected = activeBranchId === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    onChange(b.id);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                    isSelected
+                      ? "bg-accent text-accent-foreground font-semibold"
+                      : "text-foreground hover:bg-muted/60"
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={cn(
+                        "grid h-7 min-w-11 shrink-0 place-items-center rounded-lg border px-1.5 font-mono text-[10px] font-bold",
+                        isSelected
+                          ? "border-primary/30 bg-primary text-primary-foreground"
+                          : "border-border bg-card text-foreground"
+                      )}
+                    >
+                      {b.code}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium khmer-safe">{branchName(b)}</span>
+                      {b.name_km && lang !== "km" && (
+                        <span className="block truncate text-[11px] font-normal text-muted-foreground khmer-safe">
+                          {b.name_km}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  {isSelected && <Check className="size-4 shrink-0 text-primary" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, lang, setLang, exchangeRate, branches, activeBranchId, setActiveBranchId, t, tr, can, logout } = useAuth();
   const pathname = usePathname();
@@ -441,6 +618,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [cmdQuery, setCmdQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const quickRef = useDismissPopover(quickOpen, React.useCallback(() => setQuickOpen(false), []));
+  const userMenuRef = useDismissPopover(userMenuOpen, React.useCallback(() => setUserMenuOpen(false), []));
 
   const navGroups = useMemo(
     () => [
@@ -718,55 +897,55 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex shrink-0 items-center gap-2">
               {/* Quick Create Pill */}
-              <div className="relative">
+              <div className="relative" ref={quickRef}>
                 <Tooltip content={tr("Quick Create Work Order, Appointment, or Customer")} side="bottom">
                   <button
                     type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={quickOpen}
                     onClick={() => setQuickOpen(!quickOpen)}
-                    className={cn(CONTROL, "flex cursor-pointer items-center gap-1.5 border-primary bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90")}
+                    className={cn(CONTROL, "flex cursor-pointer items-center gap-1.5 border-primary bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90")}
                   >
                     <Plus className="size-3.5" />
                     <span className="hidden sm:inline khmer-safe">{t.quickCreate}</span>
+                    <ChevronDown className={cn("size-3 opacity-85 transition-transform duration-150", quickOpen && "rotate-180")} />
                   </button>
                 </Tooltip>
                 {quickOpen && (
                   <div
-                    onMouseLeave={() => setQuickOpen(false)}
-                    className="absolute right-0 z-40 mt-2 w-56 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+                    role="menu"
+                    className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
                   >
-                    <Link href="/work-orders?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent">
-                      <Wrench className="size-4 text-primary" /> {t.newWorkOrder}
-                    </Link>
-                    <Link href="/appointments?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent">
-                      <Calendar className="size-4 text-primary" /> {t.newAppointment}
-                    </Link>
-                    <Link href="/customers?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-accent">
-                      <Users className="size-4 text-primary" /> {t.newCustomer}
-                    </Link>
+                    <div className="border-b border-border bg-muted/40 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {tr("Quick Actions")}
+                    </div>
+                    <div className="p-1.5 space-y-0.5">
+                      <Link href="/work-orders?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-primary"><Wrench className="size-3.5" /></span>
+                        <span className="khmer-safe">{t.newWorkOrder}</span>
+                      </Link>
+                      <Link href="/appointments?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-primary"><Calendar className="size-3.5" /></span>
+                        <span className="khmer-safe">{t.newAppointment}</span>
+                      </Link>
+                      <Link href="/customers?create=1" onClick={() => setQuickOpen(false)} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-primary"><Users className="size-3.5" /></span>
+                        <span className="khmer-safe">{t.newCustomer}</span>
+                      </Link>
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Branch Switcher Pill (FR-136) */}
+              {/* Branch Switcher Popover (FR-136) */}
               {branches.length > 0 && (
-                <Tooltip content={tr("Switch Active Branch Filter")} side="bottom">
-                  <div className="relative hidden lg:inline-flex">
-                    <select
-                      aria-label="Active Branch"
-                      value={activeBranchId}
-                      onChange={(e) => setActiveBranchId(e.target.value)}
-                      className={cn(CONTROL, "max-w-44 cursor-pointer appearance-none pl-3.5 pr-8 text-xs font-medium text-foreground")}
-                    >
-                      <option value="">{tr("All Branches")}</option>
-                      {branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.code} · {lang === "km" && b.name_km ? b.name_km : b.name_en}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  </div>
-                </Tooltip>
+                <BranchSwitcher
+                  branches={branches}
+                  activeBranchId={activeBranchId}
+                  lang={lang}
+                  onChange={setActiveBranchId}
+                  tr={tr}
+                />
               )}
 
               {/* Active FX Rate Pill */}
@@ -802,12 +981,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <NotificationsDropdown tr={tr} can={can} />
 
               {/* User Menu + Display Preferences */}
-              <div className="relative">
+              <div className="relative" ref={userMenuRef}>
                 <Tooltip content={tr("Account, Theme & Display Preferences")} side="bottom">
                   <button
                     type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={userMenuOpen}
                     onClick={() => setUserMenuOpen(!userMenuOpen)}
-                    className={cn(CONTROL, "flex shrink-0 cursor-pointer items-center gap-2.5 pl-1 pr-1 transition-colors xl:pr-3 hover:bg-accent/60")}
+                    className={cn(CONTROL, "flex shrink-0 cursor-pointer items-center gap-2.5 pl-1 pr-1 transition-colors xl:pr-3 hover:bg-accent/60 hover:border-primary/35", userMenuOpen && "border-primary/40 bg-accent/60")}
                   >
                   <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-primary/70 text-xs font-semibold text-primary-foreground">
                     {initials}
@@ -819,13 +1000,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">{user.role_name_en}</span>
                   </span>
-                  <ChevronDown className="hidden size-4 text-muted-foreground xl:block" />
+                  <ChevronDown className={cn("hidden size-4 text-muted-foreground transition-transform duration-150 xl:block", userMenuOpen && "rotate-180 text-foreground")} />
                 </button>
                 </Tooltip>
 
                 {userMenuOpen && (
                   <div
-                    onMouseLeave={() => setUserMenuOpen(false)}
+                    role="menu"
                     className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
                   >
                     <div className="flex items-center gap-3 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent px-3.5 py-3">
@@ -865,7 +1046,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </header>
 
           <main className="scrollbar-thin flex-1 overflow-x-hidden px-4 py-6 lg:px-8">
-            <div className="mx-auto w-full max-w-[1500px]">{children}</div>
+            <div key={activeBranchId || "all"} className="mx-auto w-full max-w-[1500px]">{children}</div>
           </main>
         </div>
       </div>

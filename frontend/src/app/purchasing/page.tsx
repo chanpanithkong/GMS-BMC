@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, PackagePlus, FileDown, RotateCcw, Banknote, CheckCircle, XCircle, Receipt } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
+import { useBarcodeScanner } from "@/lib/use-barcode-scanner";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface PORow {
@@ -31,6 +32,7 @@ interface SupplierOpt {
 interface PartOpt {
   id: string;
   sku: string;
+  barcode?: string;
   name_en: string;
   wac_cost_usd: number;
 }
@@ -59,6 +61,20 @@ interface PurchaseReturnRow {
   created_at: string;
 }
 
+interface PurchaseRequisitionRow {
+  id: string;
+  pr_number: string;
+  spare_part_id: string;
+  spare_part_sku: string;
+  spare_part_name: string;
+  uom: string;
+  wac_cost_usd: number;
+  requested_qty: number;
+  status: string;
+  notes?: string | null;
+  created_at?: string;
+}
+
 interface SupplierPaymentRow {
   id: string;
   payment_ref: string;
@@ -72,13 +88,15 @@ interface SupplierPaymentRow {
 
 export default function PurchasingPage() {
   const { t, tr, can } = useAuth();
-  const [tab, setTab] = useState<"po" | "grn" | "si" | "returns" | "payments">("po");
+  const [tab, setTab] = useState<"po" | "pr" | "grn" | "si" | "returns" | "payments">("po");
   const [pos, setPos] = useState<PORow[]>([]);
+  const [prs, setPrs] = useState<PurchaseRequisitionRow[]>([]);
   const [grns, setGrns] = useState<GRNRow[]>([]);
   const [supInvs, setSupInvs] = useState<SupplierInvRow[]>([]);
   const [returns, setReturns] = useState<PurchaseReturnRow[]>([]);
   const [supPays, setSupPays] = useState<SupplierPaymentRow[]>([]);
   const poPager = usePagination(pos);
+  const prPager = usePagination(prs);
   const grnPager = usePagination(grns);
   const siPager = usePagination(supInvs);
   const retPager = usePagination(returns);
@@ -86,6 +104,10 @@ export default function PurchasingPage() {
   const [suppliers, setSuppliers] = useState<SupplierOpt[]>([]);
   const [parts, setParts] = useState<PartOpt[]>([]);
   const [poOpen, setPoOpen] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [prForm, setPrForm] = useState({ spare_part_id: "", requested_qty: "5", notes: "" });
+  const [prConvertTarget, setPrConvertTarget] = useState<PurchaseRequisitionRow | null>(null);
+  const [prConvertForm, setPrConvertForm] = useState({ supplier_id: "", unit_cost_usd: "" });
   const [grnTarget, setGrnTarget] = useState<PORow | null>(null);
   const [payTarget, setPayTarget] = useState<PORow | null>(null);
   const [retTarget, setRetTarget] = useState<PORow | null>(null);
@@ -99,8 +121,9 @@ export default function PurchasingPage() {
   const [poForm, setPoForm] = useState({ supplier_id: "", part_id: "", qty: "10", unit_cost_usd: "10.00" });
 
   const load = useCallback(async () => {
-    const [p, g, si, pr, sp, s, pt] = await Promise.all([
+    const [p, reqs, g, si, pr, sp, s, pt] = await Promise.all([
       apiFetch<PORow[]>("/purchase-orders"),
+      apiFetch<PurchaseRequisitionRow[]>("/purchase-requisitions").catch(() => []),
       apiFetch<GRNRow[]>("/grn"),
       apiFetch<SupplierInvRow[]>("/supplier-invoices"),
       apiFetch<PurchaseReturnRow[]>("/purchase-returns"),
@@ -109,6 +132,7 @@ export default function PurchasingPage() {
       apiFetch<PartOpt[]>("/spare-parts"),
     ]);
     setPos(p);
+    setPrs(reqs);
     setGrns(g);
     setSupInvs(si);
     setReturns(pr);
@@ -120,6 +144,53 @@ export default function PurchasingPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useBarcodeScanner((code) => {
+    const clean = code.trim().toLowerCase();
+    const pt = parts.find((p) => (p.barcode && p.barcode.toLowerCase() === clean) || p.sku.toLowerCase() === clean);
+    if (!pt) return;
+    if (poOpen) setPoForm((prev) => ({ ...prev, part_id: pt.id, unit_cost_usd: String(pt.wac_cost_usd) }));
+    if (prOpen) setPrForm((prev) => ({ ...prev, spare_part_id: pt.id }));
+  }, poOpen || prOpen);
+
+  const handleCreatePR = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      await apiFetch("/purchase-requisitions", {
+        method: "POST",
+        body: JSON.stringify({
+          spare_part_id: prForm.spare_part_id,
+          requested_qty: Number(prForm.requested_qty),
+          notes: prForm.notes || undefined,
+        }),
+      });
+      setPrOpen(false);
+      setPrForm({ spare_part_id: "", requested_qty: "5", notes: "" });
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to create requisition");
+    }
+  };
+
+  const handleConvertPR = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prConvertTarget) return;
+    setErr("");
+    try {
+      await apiFetch(`/purchase-requisitions/${prConvertTarget.id}/convert-to-po`, {
+        method: "POST",
+        body: JSON.stringify({
+          supplier_id: prConvertForm.supplier_id,
+          unit_cost_usd: prConvertForm.unit_cost_usd ? Number(prConvertForm.unit_cost_usd) : undefined,
+        }),
+      });
+      setPrConvertTarget(null);
+      await load();
+    } catch (ex: unknown) {
+      setErr(ex instanceof Error ? ex.message : "Failed to convert requisition");
+    }
+  };
 
   const handleCreatePO = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,6 +313,9 @@ export default function PurchasingPage() {
               >
                 {tr("Generate PO (Low Stock)")}
               </Button>
+              <Button variant="outline" onClick={() => { setErr(""); setPrOpen(true); }}>
+                <Plus className="h-4 w-4" /> {tr("New Requisition (PR)")}
+              </Button>
               <Button variant="outline" onClick={() => { setErr(""); setSiOpen(true); }}>
                 <Receipt className="h-4 w-4" /> {tr("Record Supplier Invoice")}
               </Button>
@@ -256,6 +330,9 @@ export default function PurchasingPage() {
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant={tab === "po" ? "primary" : "outline"} onClick={() => setTab("po")}>
           Purchase Orders ({pos.length})
+        </Button>
+        <Button size="sm" variant={tab === "pr" ? "primary" : "outline"} onClick={() => setTab("pr")}>
+          {tr("Purchase Requisitions")} ({prs.length})
         </Button>
         <Button size="sm" variant={tab === "grn" ? "primary" : "outline"} onClick={() => setTab("grn")}>
           Goods Received Notes ({grns.length})
@@ -336,6 +413,58 @@ export default function PurchasingPage() {
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        ) : tab === "pr" ? (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs font-semibold uppercase text-muted-foreground khmer-safe">
+                <Th sortKey="pr_number" pager={prPager}>{tr("PR #")}</Th>
+                <Th sortKey="spare_part_sku" pager={prPager}>{tr("Spare Part")}</Th>
+                <Th sortKey="requested_qty" pager={prPager}>{tr("Qty Requested")}</Th>
+                <Th sortKey="wac_cost_usd" pager={prPager}>{tr("Est. Cost ($)")}</Th>
+                <Th sortKey="notes" pager={prPager}>{tr("Notes")}</Th>
+                <Th sortKey="status" pager={prPager}>{tr("Status")}</Th>
+                <Th align="right">{tr("Actions")}</Th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {prPager.pagedItems.map((pr) => (
+                <tr key={pr.id}>
+                  <td className="py-3 px-2 font-mono text-xs font-bold">{pr.pr_number}</td>
+                  <td className="py-3 px-2">
+                    <div className="font-medium">{pr.spare_part_name}</div>
+                    <div className="font-mono text-xs text-muted-foreground">{pr.spare_part_sku}</div>
+                  </td>
+                  <td className="py-3 px-2 font-mono text-xs">{pr.requested_qty} {pr.uom}</td>
+                  <td className="py-3 px-2 font-semibold">{formatUSD(pr.requested_qty * pr.wac_cost_usd)}</td>
+                  <td className="py-3 px-2 text-xs text-muted-foreground">{pr.notes || "—"}</td>
+                  <td className="py-3 px-2"><Badge tone={statusTone(pr.status)}>{pr.status}</Badge></td>
+                  <td className="py-3 px-2 text-right">
+                    {pr.status !== "CONVERTED" && can("purchasing", "create") && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        tooltip={tr("Convert Requisition into Draft PO")}
+                        onClick={() => {
+                          setErr("");
+                          setPrConvertTarget(pr);
+                          setPrConvertForm({ supplier_id: suppliers[0]?.id || "", unit_cost_usd: String(pr.wac_cost_usd || "10.00") });
+                        }}
+                      >
+                        <PackagePlus className="h-3.5 w-3.5" /> {tr("Convert to PO")}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {prPager.pagedItems.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-xs text-muted-foreground">
+                    {tr("No purchase requisitions recorded yet.")}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         ) : tab === "grn" ? (
@@ -445,6 +574,8 @@ export default function PurchasingPage() {
         )}
         {tab === "po" ? (
           <PaginationBar page={poPager.page} totalPages={poPager.totalPages} totalItems={poPager.totalItems} pageSize={poPager.pageSize} onPageChange={poPager.setPage} onPageSizeChange={poPager.setPageSize} />
+        ) : tab === "pr" ? (
+          <PaginationBar page={prPager.page} totalPages={prPager.totalPages} totalItems={prPager.totalItems} pageSize={prPager.pageSize} onPageChange={prPager.setPage} onPageSizeChange={prPager.setPageSize} />
         ) : tab === "grn" ? (
           <PaginationBar page={grnPager.page} totalPages={grnPager.totalPages} totalItems={grnPager.totalItems} pageSize={grnPager.pageSize} onPageChange={grnPager.setPage} onPageSizeChange={grnPager.setPageSize} />
         ) : tab === "si" ? (
@@ -581,6 +712,45 @@ export default function PurchasingPage() {
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setSiOpen(false)}>{tr("Cancel")}</Button>
             <Button type="submit" variant="secondary">{tr("Record Supplier Invoice")}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={prOpen} onClose={() => setPrOpen(false)} title={tr("Create Purchase Requisition (PR)")}>
+        <form onSubmit={handleCreatePR} className="space-y-3">
+          <Select value={prForm.spare_part_id} onChange={(e) => setPrForm({ ...prForm, spare_part_id: e.target.value })} required>
+            <option value="">{tr("Select Spare Part...")}</option>
+            {parts.map((p) => (
+              <option key={p.id} value={p.id}>{p.sku} — {p.name_en}</option>
+            ))}
+          </Select>
+          <Input type="number" min="0.1" step="0.1" placeholder={tr("Requested Qty*")} value={prForm.requested_qty} onChange={(e) => setPrForm({ ...prForm, requested_qty: e.target.value })} required />
+          <Input placeholder={tr("Justification / Workshop WO# Notes")} value={prForm.notes} onChange={(e) => setPrForm({ ...prForm, notes: e.target.value })} />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setPrOpen(false)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="secondary">{tr("Submit Requisition")}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(prConvertTarget)} onClose={() => setPrConvertTarget(null)} title={`${tr("Convert PR to Purchase Order")} — ${prConvertTarget?.pr_number}`}>
+        <form onSubmit={handleConvertPR} className="space-y-3">
+          <div className="rounded-lg bg-muted/40 p-3 text-xs">
+            <div className="font-semibold">{prConvertTarget?.spare_part_name} ({prConvertTarget?.spare_part_sku})</div>
+            <div className="text-muted-foreground">{tr("Requested Qty")}: {prConvertTarget?.requested_qty} {prConvertTarget?.uom}</div>
+          </div>
+          <Select value={prConvertForm.supplier_id} onChange={(e) => setPrConvertForm({ ...prConvertForm, supplier_id: e.target.value })} required>
+            <option value="">{tr("Select Supplier...")}</option>
+            {suppliers.map((s) => (
+              <option key={s.id} value={s.id}>{s.company_name}</option>
+            ))}
+          </Select>
+          <Input type="number" step="0.01" placeholder={tr("Unit Cost ($)")} value={prConvertForm.unit_cost_usd} onChange={(e) => setPrConvertForm({ ...prConvertForm, unit_cost_usd: e.target.value })} required />
+          {err && <div className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{err}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setPrConvertTarget(null)}>{tr("Cancel")}</Button>
+            <Button type="submit" variant="primary">{tr("Create Draft PO")}</Button>
           </div>
         </form>
       </Modal>

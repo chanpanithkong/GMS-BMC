@@ -245,10 +245,20 @@ async def get_system_health_and_sequences(
     seqs = (await db.execute(select(DocumentSequence).order_by(DocumentSequence.year.desc(), DocumentSequence.doc_type.asc()))).scalars().all()
     jobs = (await db.execute(select(BackgroundJobRun).order_by(BackgroundJobRun.ran_at.desc()).limit(15))).scalars().all()
     s = await get_system_settings(db)
+    backup_files = []
+    backup_dir = "/backups"
+    if os.path.isdir(backup_dir):
+        backup_files = sorted([f for f in os.listdir(backup_dir) if f.endswith(".gz") or f.endswith(".sql")], reverse=True)
     worker_active = bool(getattr(request.app.state, "scheduler_active", False))
     integrations = [
         {"key": "POSTGRESQL", "name": "PostgreSQL Database", "status": "CONNECTED", "endpoint": "postgres:5432"},
         {"key": "MINIO", "name": "MinIO S3 Object Storage", "status": "CONFIGURED" if cfg.MINIO_ENDPOINT else "LOCAL_FALLBACK", "endpoint": cfg.MINIO_ENDPOINT or cfg.UPLOAD_DIR},
+        {
+            "key": "PG_BACKUP",
+            "name": "Scheduled pg_dump Backup",
+            "status": "CONFIGURED" if backup_files else "SCHEDULED",
+            "endpoint": backup_files[0] if backup_files else f"daily ({s.backup_schedule_cron})",
+        },
         *gateway_health_summary(),
         {
             "key": "WORKER",

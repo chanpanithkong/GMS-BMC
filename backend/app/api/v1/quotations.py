@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.deps import CurrentUser, get_client_ip, require_permission
+from app.core.deps import CurrentUser, get_client_ip, require_permission, resolve_branch_id
 from app.core.exceptions import bad_request, not_found
 from app.core.security import round_usd, to_khr
 from app.models.inventory import SparePart
@@ -75,16 +75,21 @@ def _calc_totals(items: List[QuotationItemInput], doc_discount: Decimal, tax_pct
 
 @router.get("")
 async def list_quotations(
+    request: Request,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    branch_id: Optional[uuid.UUID] = None,
     current_user: CurrentUser = Depends(require_permission("quotations", "view")),
     db: AsyncSession = Depends(get_db),
 ):
+    active_branch = resolve_branch_id(request, branch_id)
     stmt = (
         select(Quotation)
         .options(selectinload(Quotation.customer), selectinload(Quotation.vehicle), selectinload(Quotation.items))
         .order_by(Quotation.created_at.desc())
     )
+    if active_branch:
+        stmt = stmt.where(Quotation.branch_id == active_branch)
     if status:
         stmt = stmt.where(Quotation.status == status.upper())
     quotes = (await db.execute(stmt)).scalars().all()
@@ -267,6 +272,58 @@ async def revise_quotation(
         )
     await db.commit()
     return ok({"id": str(new_qt.id), "quotation_no": new_qt.quotation_no, "revision_no": new_qt.revision_no, "grand_total_usd": float(grand_usd)})
+
+
+@router.get("/{quotation_id}/revisions")
+async def get_quotation_revisions(
+    quotation_id: uuid.UUID,
+    current_user: CurrentUser = Depends(require_permission("quotations", "view")),
+    db: AsyncSession = Depends(get_db),
+):
+    """FR-043: Retrieve full revision history chain for side-by-side comparison."""
+    qt = (await db.execute(select(Quotation).where(Quotation.id == quotation_id))).scalar_one_or_none()
+    if not qt:
+        raise not_found("Quotation")
+    base_no = qt.quotation_no.split("-R")[0]
+    revs = (
+        await db.execute(
+            select(Quotation)
+            .options(selectinload(Quotation.items))
+            .where((Quotation.quotation_no == base_no) | Quotation.quotation_no.like(f"{base_no}-R%"))
+            .order_by(Quotation.revision_no.asc())
+        )
+    ).scalars().all()
+    return ok(
+        [
+            {
+                "id": str(r.id),
+                "quotation_no": r.quotation_no,
+                "revision_no": r.revision_no,
+                "status": r.status,
+                "subtotal_usd": float(r.subtotal_usd),
+                "discount_usd": float(r.discount_usd),
+                "tax_amount_usd": float(r.tax_amount_usd),
+                "grand_total_usd": float(r.grand_total_usd),
+                "grand_total_khr": float(r.grand_total_khr),
+                "notes": r.notes,
+                "approved_by_name": r.approved_by_name,
+                "created_at": r.created_at.isoformat(),
+                "items": [
+                    {
+                        "id": str(it.id),
+                        "item_type": it.item_type,
+                        "description_en": it.description_en,
+                        "quantity": float(it.quantity),
+                        "unit_price_usd": float(it.unit_price_usd),
+                        "discount_usd": float(it.discount_usd),
+                        "line_total_usd": float(it.line_total_usd),
+                    }
+                    for it in r.items
+                ],
+            }
+            for r in revs
+        ]
+    )
 
 
 @router.post("/{quotation_id}/approve")

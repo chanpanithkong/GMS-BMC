@@ -703,6 +703,146 @@ async def test_srs_v1_warranty_refund_journal_and_reports(client: AsyncClient):
     assert r_em_retry.status_code == 200 and r_em_retry.json()["data"]["gateway_mode"] in ("LIVE", "SANDBOX")
 
 
+@pytest.mark.asyncio
+async def test_srs_functional_gaps_completed(client):
+    """Verify date filtering on reports, X-Branch-Id scoping, Cash Closing PDF, PR->PO, Quotation revisions & Express Lube self-QC."""
+    from tests.conftest import login_as
+    from datetime import date, timedelta
 
+    own_tok = await login_as(client, "owner", "Owner@2026!")
+    own_h = {"Authorization": f"Bearer {own_tok}"}
+    adv_tok = await login_as(client, "advisor", "Advisor@2026!")
+    adv_h = {"Authorization": f"Bearer {adv_tok}"}
+    cash_tok = await login_as(client, "cashier", "Cashier@2026!")
+    cash_h = {"Authorization": f"Bearer {cash_tok}"}
+
+    # 1. VAL-006 + date filtering across standard reports
+    r_bad_dates = await client.get("/api/v1/reports/revenue-summary?start_date=2026-12-10&end_date=2026-12-01", headers=own_h)
+    assert r_bad_dates.status_code == 400
+    r_future = await client.get("/api/v1/reports/revenue-summary?start_date=2099-01-01&end_date=2099-01-31", headers=own_h)
+    assert r_future.status_code == 200 and r_future.json()["data"]["rows"] == []
+
+    # 2. Multi-branch X-Branch-Id filtering on Dashboard & Work Orders
+    branches = (await client.get("/api/v1/branches", headers=own_h)).json()["data"]
+    assert len(branches) >= 1
+    r_dash_b = await client.get("/api/v1/dashboard/summary?period=mtd", headers={**own_h, "X-Branch-Id": branches[-1]["id"]})
+    assert r_dash_b.status_code == 200
+    r_wo_b = await client.get("/api/v1/work-orders", headers={**own_h, "X-Branch-Id": branches[-1]["id"]})
+    assert r_wo_b.status_code == 200
+
+    # 3. Cash Closing PDF export (Workflow 11)
+    r_cc = await client.post(
+        "/api/v1/cash-closings",
+        headers=cash_h,
+        json={"shift_date": (date.today() - timedelta(days=1)).isoformat(), "counted_usd": 0.0, "counted_khr": 0.0, "notes": "Audit check"},
+    )
+    assert r_cc.status_code == 201
+    cc_id = r_cc.json()["data"]["id"]
+    r_cc_pdf = await client.get(f"/api/v1/cash-closings/{cc_id}/pdf", headers=cash_h)
+    assert r_cc_pdf.status_code == 200 and r_cc_pdf.content.startswith(b"%PDF")
+
+    # 4. Purchase Requisition -> Convert to Draft PO (FR-039)
+    parts = (await client.get("/api/v1/spare-parts", headers=own_h)).json()["data"]
+    sups = (await client.get("/api/v1/suppliers", headers=own_h)).json()["data"]
+    r_pr = await client.post(
+        "/api/v1/purchase-requisitions",
+        headers=own_h,
+        json={"spare_part_id": parts[0]["id"], "requested_qty": 4, "notes": "Low stock refill"},
+    )
+    assert r_pr.status_code == 201
+    pr_id = r_pr.json()["data"]["id"]
+    r_conv = await client.post(
+        f"/api/v1/purchase-requisitions/{pr_id}/convert-to-po",
+        headers=own_h,
+        json={"supplier_id": sups[0]["id"], "unit_cost_usd": 12.5},
+    )
+    assert r_conv.status_code == 201 and r_conv.json()["data"]["po_number"].startswith("PO-")
+
+    # 5. Quotation Revision History comparison endpoint (FR-043)
+    vehs = (await client.get("/api/v1/vehicles", headers=adv_h)).json()["data"]
+    r_qt = await client.post(
+        "/api/v1/quotations",
+        headers=adv_h,
+        json={"customer_id": vehs[0]["customer_id"], "vehicle_id": vehs[0]["id"], "items": [{"item_type": "SERVICE", "description_en": "Brake Flush", "quantity": 1, "unit_price_usd": 35.0}]},
+    )
+    assert r_qt.status_code == 201
+    qt_id = r_qt.json()["data"]["id"]
+    r_qt2 = await client.post(
+        f"/api/v1/quotations/{qt_id}/revise",
+        headers=adv_h,
+        json={"items": [{"item_type": "SERVICE", "description_en": "Brake Flush + Pads", "quantity": 1, "unit_price_usd": 85.0}], "notes": "Customer requested pads"},
+    )
+    assert r_qt2.status_code == 201
+    qt2_id = r_qt2.json()["data"]["id"]
+    r_revs = await client.get(f"/api/v1/quotations/{qt2_id}/revisions", headers=adv_h)
+    assert r_revs.status_code == 200 and len(r_revs.json()["data"]) >= 2
+
+    # 6. Express Lube Self-QC Mode (BR-007)
+    assert (await client.patch("/api/v1/settings", headers=own_h, json={"express_lube_mode": True})).status_code == 200
+    r_wo = await client.post(
+        "/api/v1/work-orders",
+        headers=adv_h,
+        json={
+            "customer_id": vehs[0]["customer_id"],
+            "vehicle_id": vehs[0]["id"],
+            "allow_multiple_wo_override": True,
+            "customer_complaints": "Express lube service",
+            "services": [{"description_en": "Express Oil Service", "estimated_hours": 0.5, "unit_price_usd": 20.0}],
+        },
+    )
+    if r_wo.status_code == 201:
+        wo_id = r_wo.json()["data"]["id"]
+        tk_id = r_wo.json()["data"]["services"][0]["id"]
+        assert (await client.post(f"/api/v1/workshop/tasks/{tk_id}/timer", headers=adv_h, json={"action": "COMPLETE"})).status_code == 200
+        r_ready = await client.patch(f"/api/v1/work-orders/{wo_id}/status", headers=adv_h, json={"new_status": "READY_FOR_PICKUP"})
+        assert r_ready.status_code == 200 and r_ready.json()["data"]["status"] == "READY_FOR_PICKUP"
+    assert (await client.patch("/api/v1/settings", headers=own_h, json={"express_lube_mode": False})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_srs_technical_security_infra(client):
+    """Verify SEC-004 magic-byte upload check, SEC-005 presigned URLs, and PG_BACKUP health entry."""
+    from tests.conftest import login_as
+    from app.services import storage_service
+
+    own_tok = await login_as(client, "owner", "Owner@2026!")
+    own_h = {"Authorization": f"Bearer {own_tok}"}
+
+    # SEC-004: Spoofed binary header rejected
+    r_bad = await client.post(
+        "/api/v1/attachments",
+        headers=own_h,
+        files={"file": ("spoof.png", b"MZ\x90\x00not-a-real-png", "image/png")},
+        data={"entity_type": "INSPECTION"},
+    )
+    assert r_bad.status_code == 400 and r_bad.json()["error"]["code"] == "ERR_INVALID_FILE_SIGNATURE"
+
+    # SEC-004 & SEC-005: Valid PDF upload + presigned endpoint
+    r_ok = await client.post(
+        "/api/v1/attachments",
+        headers=own_h,
+        files={"file": ("report.pdf", b"%PDF-1.4\n%Valid test\n", "application/pdf")},
+        data={"entity_type": "EXPENSE"},
+    )
+    assert r_ok.status_code == 201
+    att_id = r_ok.json()["data"]["id"]
+    r_pre = await client.get(f"/api/v1/attachments/{att_id}/presigned", headers=own_h)
+    assert r_pre.status_code == 200 and r_pre.json()["data"]["expires_in_seconds"] == 900
+
+    # SigV4 presigned helper unit check
+    orig_ep, orig_ak, orig_sk = storage_service.get_settings().MINIO_ENDPOINT, storage_service.get_settings().MINIO_ACCESS_KEY, storage_service.get_settings().MINIO_SECRET_KEY
+    try:
+        s = storage_service.get_settings()
+        s.MINIO_ENDPOINT = "minio:9000"
+        s.MINIO_ACCESS_KEY = "ak_test"
+        s.MINIO_SECRET_KEY = "sk_test"
+        url = storage_service.generate_presigned_url("expense/sample.pdf", 900)
+        assert url and "X-Amz-Expires=900" in url and "X-Amz-Signature=" in url
+    finally:
+        s.MINIO_ENDPOINT, s.MINIO_ACCESS_KEY, s.MINIO_SECRET_KEY = orig_ep, orig_ak, orig_sk
+
+    # PG_BACKUP integration in /system/health
+    r_hlth = await client.get("/api/v1/system/health", headers=own_h)
+    assert any(i["key"] == "PG_BACKUP" for i in r_hlth.json()["data"]["integrations"])
 
 

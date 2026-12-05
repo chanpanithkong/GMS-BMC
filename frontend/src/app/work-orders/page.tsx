@@ -5,6 +5,7 @@ import { Plus, Search, Wrench, CheckCircle2, XCircle, Receipt, PackageCheck, Fil
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch, downloadFile, formatUSD } from "@/lib/api";
+import { useBarcodeScanner } from "@/lib/use-barcode-scanner";
 import { Badge, Button, Card, Input, Modal, PageHeader, PaginationBar, Select, statusTone, Th, usePagination } from "@/components/ui";
 
 interface WOEvent {
@@ -86,6 +87,7 @@ interface ServiceOpt {
 interface PartOpt {
   id: string;
   sku: string;
+  barcode?: string;
   name_en: string;
   selling_price_usd: number;
 }
@@ -106,7 +108,7 @@ const WO_STATUSES = [
 ];
 
 export default function WorkOrdersPage() {
-  const { t, tr, can } = useAuth();
+  const { user, t, tr, can } = useAuth();
   const router = useRouter();
   const [rows, setRows] = useState<WODetail[]>([]);
   const pager = usePagination(rows);
@@ -119,6 +121,7 @@ export default function WorkOrdersPage() {
   const [q, setQ] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<WODetail | null>(null);
+  const [allowNegativeStock, setAllowNegativeStock] = useState(false);
   const [events, setEvents] = useState<WOEvent[]>([]);
   const [eventType, setEventType] = useState("NOTE");
   const [eventMsg, setEventMsg] = useState("");
@@ -229,7 +232,7 @@ export default function WorkOrdersPage() {
     try {
       await apiFetch(`/work-orders/${woId}/parts/issue`, {
         method: "POST",
-        body: JSON.stringify({ items: [{ part_id: partId, qty }] }),
+        body: JSON.stringify({ items: [{ part_id: partId, qty }], allow_negative_override: allowNegativeStock }),
       });
       await load();
     } catch (ex: unknown) {
@@ -240,6 +243,12 @@ export default function WorkOrdersPage() {
   const loadEvents = useCallback(async (woId: string) => {
     setEvents(await apiFetch<WOEvent[]>(`/work-orders/${woId}/events`));
   }, []);
+
+  useBarcodeScanner((code) => {
+    const clean = code.trim().toLowerCase();
+    const pt = parts.find((p) => (p.barcode && p.barcode.toLowerCase() === clean) || p.sku.toLowerCase() === clean);
+    if (pt) setAddPtId(pt.id);
+  }, Boolean(selected && !selected.is_financially_locked));
 
   useEffect(() => {
     if (selected?.id) {
@@ -731,7 +740,21 @@ export default function WorkOrdersPage() {
             </div>
 
             <div>
-              <h4 className="mb-2 font-semibold text-foreground">Spare Parts ({selected.parts.length})</h4>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-semibold text-foreground">Spare Parts ({selected.parts.length})</h4>
+                {!selected.is_financially_locked &&
+                  can("inventory", "create") &&
+                  ["SUPER_ADMIN", "GARAGE_OWNER", "GENERAL_MANAGER"].includes(user?.role_code || "") && (
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowNegativeStock}
+                        onChange={(e) => setAllowNegativeStock(e.target.checked)}
+                      />
+                      <span>{tr("Allow negative stock override (BR-005)")}</span>
+                    </label>
+                  )}
+              </div>
               {!selected.is_financially_locked && can("work_orders", "update") && (
                 <form onSubmit={addWoPart} className="mb-2 flex gap-2">
                   <Select className="flex-1" value={addPtId} onChange={(e) => setAddPtId(e.target.value)}>
